@@ -1,0 +1,51 @@
+name: Sijil Supabase Android
+on:
+  push:
+    branches: [sijil-cloud-android]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.5'
+          channel: stable
+          cache: true
+      - name: Build manager and worker for the Sijil test project
+        run: |
+          set -eu
+          flutter pub get --enforce-lockfile
+          mkdir -p dist
+          for role in manager worker; do
+            (
+              cd "apps/$role"
+              flutter build apk --release --no-pub --target-platform android-arm64 \
+                --dart-define=APP_MODE=SUPABASE \
+                --dart-define=SUPABASE_URL=https://btoljimrgvjwnynahrzk.supabase.co \
+                --dart-define=SUPABASE_PUBLISHABLE_KEY=sb_publishable_dzVpUVBacXNFjqDn6Tj88w_WBlkmEVB \
+                --dart-define="MANAGER_HELP=تواصل مع مسؤول مشروع سجل لاستعادة الدخول"
+              cp build/app/outputs/flutter-apk/app-release.apk "../../dist/sijil-$role.apk"
+            )
+          done
+          sha256sum dist/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sijil-cloud-arm64
+          path: dist/*.apk
+          compression-level: 0
+          if-no-files-found: error
+      - run: |
+          for dir in packages/data apps/manager apps/worker; do
+            (cd "$dir" && flutter test --no-pub)
+          done
