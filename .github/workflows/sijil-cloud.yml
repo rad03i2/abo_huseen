@@ -26,7 +26,16 @@ jobs:
         run: |
           set -eu
           flutter pub get --enforce-lockfile
+          # Flutter writes its registrant under every android/ directory in the workspace.
+          # Compile only the tracked native sources from the shared package.
           mkdir -p dist
+          git ls-files -z 'packages/design_system/android/*.kt' 'packages/design_system/android/*.java' |
+            while IFS= read -r -d '' src; do
+              [[ "$src" == */GeneratedPluginRegistrant.java ]] && continue
+              install -D -m644 "$src" "${src/design_system\/android\//design_system\/native_src\/}"
+            done
+          test -d packages/design_system/native_src
+          sed -i 's@packages/design_system/android"@packages/design_system/native_src"@' apps/{manager,worker}/android/app/build.gradle.kts
           for role in manager worker; do
             (
               cd "apps/$role"
