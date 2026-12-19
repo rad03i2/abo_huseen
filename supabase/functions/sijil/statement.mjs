@@ -15,7 +15,7 @@ const labels = {
   reverse: "عكس",
   plan: "مخطط",
 };
-export function report(data, worker) {
+export function report(data, worker, compact = false) {
   const w = worker && data.workers.find((w) => w.id === worker),
     s = worker ? w : data.contract;
   check(s, "كشف غير متاح");
@@ -39,51 +39,90 @@ export function report(data, worker) {
   const money = (n) => n.toLocaleString("en-US");
   function write(value, right, y, size = 13, width = 155) {
     const text = String(value);
+    // Fontkit shapes each Arabic run. Position the words ourselves so that
+    // PDFKit's LTR paragraph layout cannot reverse a heading or a date.
+    const words = /[ء-ي]/.test(text) ? text.trim().split(/\s+/) : [text];
+    const measure = () =>
+      words.reduce((sum, w) => sum + doc.widthOfString(w), 0) +
+      (words.length - 1) * size * 0.29;
     doc.fontSize(size);
-    while (doc.widthOfString(text) > width && size > 6) doc.fontSize(--size);
-    doc.text(text, right - doc.widthOfString(text), y, { lineBreak: false });
+    while (measure() > width && size > 6) doc.fontSize(--size);
+    check(measure() <= width, "النص أطول من عرض الكشف");
+    for (const word of words) {
+      right -= doc.widthOfString(word);
+      doc.text(word, right, y, { lineBreak: false });
+      right -= size * 0.29;
+    }
   }
-  const close = data.closures.find(
-    (c) => !c.old && c.from === data.from && c.date === data.to,
-  );
+  const close =
+    data.issue ??
+    data.closures.find(
+      (c) => !c.old && c.from === data.from && c.date === data.to,
+    );
   const rows = [["رصيد سابق", "", money(s.opening), ""]];
+  if (w)
+    rows.push(
+      ["الأجر العادي", "", money(s.regular), ""],
+      ["الإضافي", "", money(s.extra), ""],
+      ["الإجازات", "", money(s.leave), ""],
+      ["المستلم", "", money(s.received), ""],
+      ["المعاد", "", money(s.returned), ""],
+    );
+  else
+    rows.push(
+      ["قيمة الإنجاز", "", money(s.work), ""],
+      ["صافي المقبوض", "", money(s.cash), ""],
+    );
+  if (s.other) rows.push(["تسويات وافتتاح وعكس", "", money(s.other), ""]);
   if (w && s.missing) rows.push(["أيام غير مسجلة", s.missing, "", ""]);
   if (!w) {
+    rows.push(["الفقرة", "السابق", "الجديد", "الإجمالي"]);
+    data.categories.forEach((c, i) =>
+      rows.push([categories[i], c.qty - c.recent.qty, c.recent.qty, c.qty]),
+    );
+    rows.push(["السداد", "مسدد", "جزئي", "متبقّي"]);
     data.categories.forEach((c, i) =>
       rows.push([
         categories[i],
-        c.qty + " / " + c.full + " / " + c.partial,
-        money(c.remaining),
-        "منجز / مسدد / جزئي",
+        c.full,
+        c.partial,
+        c.unknown ? "غير مكتمل" : money(c.remaining),
       ]),
     );
     if (s.unmatched) rows.push(["افتتاح مختصر", "قيد المطابقة", "", ""]);
     rows.push(["غير موزع", "", money(data.free), ""]);
   }
-  for (const e of [...s.history].reverse()) {
-    rows.push([
-      e.state ?? labels[e.kind],
-      e.date,
-      e.pending ? "غير مسعّر" : money(e.value ?? e.amount),
-      money(e.balance),
-    ]);
-    if (e.kind === "attendance") {
-      rows.push(["دقائق عادية", e.minutes, "دقائق إضافية", e.overtime]);
-      const clock = (m) =>
-        String(Math.floor(m / 60)).padStart(2, "0") +
-        ":" +
-        String(m % 60).padStart(2, "0");
-      for (const seg of e.segments)
-        rows.push([seg.location, clock(seg.start), clock(seg.end), seg.pause]);
-    }
-    if (e.kind === "work")
+  if (!compact && !w) rows.push(["الحركة", "التاريخ", "القيمة", "الرصيد"]);
+  if (!compact)
+    for (const e of [...s.history].reverse()) {
       rows.push([
-        categories[e.cat],
-        e.qty,
-        e.price == null ? "غير مسعّر" : money(e.price),
-        "",
+        e.state ?? labels[e.kind],
+        e.date,
+        e.pending ? "غير مسعّر" : money(e.value ?? e.amount),
+        money(e.balance),
       ]);
-  }
+      if (e.kind === "attendance") {
+        rows.push(["دقائق عادية", e.minutes, "دقائق إضافية", e.overtime]);
+        const clock = (m) =>
+          String(Math.floor(m / 60)).padStart(2, "0") +
+          ":" +
+          String(m % 60).padStart(2, "0");
+        for (const seg of e.segments)
+          rows.push([
+            seg.location,
+            clock(seg.start),
+            clock(seg.end),
+            seg.pause,
+          ]);
+      }
+      if (e.kind === "work")
+        rows.push([
+          categories[e.cat],
+          e.qty,
+          e.price == null ? "غير مسعّر" : money(e.price),
+          "",
+        ]);
+    }
   rows.push([
     "الرصيد النهائي",
     "",
@@ -99,7 +138,12 @@ export function report(data, worker) {
     write(party, 275, 74, 16, 235);
     write(data.from + "  —  " + data.to, 550, 105, 13, 260);
     write(p.currency, 280, 105);
-    write(close ? "معتمد " + close.version : "مسودة", 120, 105);
+    write(
+      close ? (close.old ? "نسخة سابقة " : "معتمد ") + close.version : "مسودة",
+      120,
+      105,
+    );
+    write(compact ? "مختصر" : "تفصيلي", 140, 36);
     doc.rect(36, 140, 523, 32).fill("#edf4f3");
     const row = (values, y) =>
       values.forEach((v, j) =>

@@ -148,9 +148,19 @@ void report(BuildContext c, Session s, [String? worker]) {
       for (final v in rows(s.data['closures']))
         tile(
           "نسخة ${v['version']} • ${v['date']}",
-          () => v['old']
-              ? message(x, 'نسخة سابقة')
-              : edit(
+          () => menu(x, 'نسخة ${v['version']}', [
+            (
+              'معاينة النسخة المحفوظة',
+              'clipboard',
+              v['old'] ? 'سابقة' : 'معتمدة',
+              () => choosePdf(x, s, worker: worker, closure: v['id']),
+            ),
+            if (!v['old'])
+              (
+                'إعادة فتح',
+                'locked_with_key',
+                'تتطلب سبباً',
+                () => edit(
                   x,
                   s,
                   'إعادة فتح',
@@ -159,6 +169,8 @@ void report(BuildContext c, Session s, [String? worker]) {
                   (f) => {...f.v, 'closure': v['id']},
                   review: (_) => 'تصبح هذه النسخة والنسخ اللاحقة سابقة',
                 ),
+              ),
+          ]),
           detail: v['old'] ? 'نسخة سابقة' : 'معتمد • إعادة فتح',
         ),
     ];

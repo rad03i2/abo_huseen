@@ -1,4 +1,4 @@
-import { scope } from "./commands.mjs";
+import { scope, scheduled } from "./commands.mjs";
 import {
   check,
   date,
@@ -77,8 +77,30 @@ export function view(db, user, q = {}, full = false) {
           day <= now &&
           day >= w.start &&
           day > (p.cut ?? "") &&
+          scheduled(w, p.id, day) &&
           !recorded.has(day),
       ).length;
+      s.leaveBalances = [];
+      for (const type of ["إجازة مدفوعة", "إجازة غير مدفوعة"]) {
+        const v = (w.allowances ?? [])
+          .filter((v) => v.project === p.id && v.type === type && v.date <= now)
+          .sort(
+            (a, b) => b.date.localeCompare(a.date) || b.version - a.version,
+          )[0];
+        if (!v) continue;
+        const leave = rows.filter((e) => e.date >= v.date && e.state === type);
+        const used = leave.filter((e) => e.date <= now).length;
+        s.leaveBalances.push({
+          type,
+          from: v.date,
+          granted: v.grant,
+          carry: v.carry,
+          adjustment: v.adjustment,
+          used,
+          upcoming: leave.length - used,
+          remaining: v.grant + v.carry + v.adjustment - used,
+        });
+      }
       const upcoming = rows
         .filter(
           (e) =>

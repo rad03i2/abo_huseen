@@ -84,7 +84,7 @@ Deno.serve(async (request) => {
         },
         async save(user: Item) {
           const { uid, name, org, worker, disabled, ...state } = user;
-          await sql`update sijil.memberships set security_state=${sql.json(state)},disabled=${!!disabled} where uid=${uid} and org=${org}`;
+          await sql`update sijil.memberships set username=${name},security_state=${sql.json(state)},disabled=${!!disabled} where uid=${uid} and org=${org}`;
         },
         async verify(u: Item, password: string) {
           const [a] = await sql`select email from auth.users where id=${u.uid}`;

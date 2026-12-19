@@ -13,7 +13,11 @@ export function demo(scenario = "default", day = today()) {
   const store = {
     find: (name) => users.get(name),
     accounts: (o) => [...users.values()].filter((u) => u.org === o),
-    save: (u) => users.set(u.name, u),
+    save: (u) => {
+      for (const [k, v] of users)
+        if (v.uid === u.uid && k !== u.name) users.delete(k);
+      users.set(u.name, u);
+    },
     create: (name, worker, org) => ({
       name,
       worker,

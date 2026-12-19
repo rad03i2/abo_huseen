@@ -121,14 +121,19 @@ void opening(BuildContext c, Session s) {
         f.toggle('minus', 'مقدّم للمقاول'),
         f.input('reference', 'كميات مرجعية للمطابقة'),
       ] else ...[
-        for (int i = 0; i < 5; i++) ...[
-          f.counter('q$i', cats[i], 'المنجَز'),
+        for (int i = 0; i < 5 + f.n('layers'); i++) ...[
+          if (i >= 5)
+            f.select('cat$i', 'طبقة سعر إضافية', {
+              for (int j = 0; j < 5; j++) j: cats[j],
+            }),
+          f.counter('q$i', i < 5 ? cats[i] : 'كمية الطبقة', 'المنجَز'),
           if (f.n('q$i') > 0) ...[
             f.input('price$i', 'السعر القديم', money: true),
             f.input('full$i', 'المسدّد بالكامل', numeric: true),
             f.input('part$i', 'مبلغ جزئي', money: true),
           ],
         ],
+        link('إضافة طبقة سعر قديمة', () => f.put('layers', f.n('layers') + 1)),
         f.input('general', 'سحبات عامة', money: true),
       ],
     ],
@@ -136,10 +141,10 @@ void opening(BuildContext c, Session s) {
       ...f.v,
       'balance': f.n('balance') * (f.v['minus'] == true ? -1 : 1),
       'lines': [
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < 5 + f.n('layers'); i++)
           if (f.n('q$i') > 0)
             {
-              'cat': i,
+              'cat': i < 5 ? i : f.v['cat$i'],
               'qty': f.n('q$i'),
               'price': f.v['price$i'],
               'full': f.n('full$i'),
@@ -149,7 +154,7 @@ void opening(BuildContext c, Session s) {
     },
     initial: {'date': old?['date'] ?? s.today},
     review: (f) =>
-        "اعتماد الافتتاح لغاية ${f.date} • ${s.cash(f.v['short'] == true ? f.n('balance') * (f.v['minus'] == true ? -1 : 1) : List.generate(5, (i) => (f.n('q$i') - f.n('full$i')) * f.n('price$i') - f.n('part$i')).fold<int>(-f.n('general'), (a, b) => a + b))}",
+        "اعتماد الافتتاح لغاية ${f.date} • ${s.cash(f.v['short'] == true ? f.n('balance') * (f.v['minus'] == true ? -1 : 1) : List.generate(5 + f.n('layers'), (i) => (f.n('q$i') - f.n('full$i')) * f.n('price$i') - f.n('part$i')).fold<int>(-f.n('general'), (a, b) => a + b))}",
   );
 }
 

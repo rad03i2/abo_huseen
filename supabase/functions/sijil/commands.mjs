@@ -361,6 +361,46 @@ export function apply(db, user, q) {
       w.rates.push(terms(a, d));
       break;
     }
+    case "editWorker": {
+      const w = worker(a.worker);
+      const before = { ...w };
+      Object.assign(w, {
+        name: str(a.name, true),
+        phone: str(a.phone),
+        specialty: str(a.specialty),
+        location: str(a.location),
+      });
+      Object.assign(db.audit.at(-1), { before, after: { ...w } });
+      break;
+    }
+    case "calendar": {
+      const w = worker(a.worker);
+      const schedule = [...new Set(a.weekdays.map((i) => num(i, 0, 6)))];
+      check(schedule.length > 0, "اختر أيام العمل");
+      if (!w.schedules) w.schedules = [];
+      check(
+        !w.schedules.some((v) => v.date === d && v.project === p.id),
+        "توجد نسخة في هذا التاريخ",
+      );
+      w.schedules.push({ date: d, project: p.id, weekdays: schedule });
+      break;
+    }
+    case "setAllowance": {
+      const w = worker(a.worker);
+      const type = one(a.type, ["إجازة مدفوعة", "إجازة غير مدفوعة"]);
+      if (!w.allowances) w.allowances = [];
+      w.allowances.push({
+        project: p.id,
+        date: d,
+        type,
+        grant: num(a.grant, 0, 10000),
+        carry: num(a.carry, 0, 10000),
+        adjustment: num(a.adjustment, -10000, 10000),
+        reason: str(a.reason, true),
+        version,
+      });
+      break;
+    }
     case "archiveWorker": {
       const w = worker(a.worker);
       w.archived = !w.archived;
@@ -395,6 +435,55 @@ export function apply(db, user, q) {
       const qty = action === "correctWork" ? num(a.qty) : j.qty;
       check(!j.plan || qty <= j.qty);
       const before = { ...j };
+      const linked = events().filter(
+        (e) => e.kind === "allocation" && e.job === j.id,
+      );
+      let excess = sum(linked, (e) => e.value) - qty * (price ?? 0);
+      if (excess > 0) {
+        check(
+          a.release === true,
+          "فعّل إعادة الفائض للسند وراجع الأثر قبل التخفيض",
+        );
+        result.released = [];
+        for (const line of linked.filter((e) => e.value > 0).reverse()) {
+          const live =
+            line.value +
+            sum(
+              linked.filter((e) => e.undo === line.id),
+              (e) => e.value,
+            );
+          const value = Math.min(excess, live);
+          if (!value) continue;
+          open(line.date);
+          add("allocation", 0, {
+            date: line.date,
+            job: j.id,
+            receipt: line.receipt,
+            value: -value,
+            undo: line.id,
+            reason,
+          });
+          result.released.push({
+            cat: j.cat,
+            value,
+            receipt: line.receipt,
+            date: line.date,
+          });
+          excess -= value;
+          if (!excess) break;
+        }
+        let balance = 0;
+        const timeline = new Map();
+        for (const e of events().filter((e) => e.job === j.id))
+          timeline.set(e.date, (timeline.get(e.date) ?? 0) + e.value);
+        for (const date of [...timeline.keys()].sort()) {
+          balance += timeline.get(date);
+          check(
+            balance >= 0 && balance <= qty * (price ?? 0),
+            "راجع التخصيصات التاريخية المتعارضة أولاً",
+          );
+        }
+      }
       Object.assign(j, {
         qty,
         price,
@@ -712,7 +801,11 @@ export function apply(db, user, q) {
         const w = worker(k);
         if (!w.archived)
           for (const day of range)
-            if (day >= w.start && day > (p.cut ?? ""))
+            if (
+              day >= w.start &&
+              day > (p.cut ?? "") &&
+              scheduled(w, p.id, day)
+            )
               check(
                 done.has(day + k),
                 "يومية غير مسجلة • " + w.name + " " + day,
@@ -722,6 +815,10 @@ export function apply(db, user, q) {
         ...meta,
         from,
         id: id(),
+        agreement: structuredClone(p),
+        roster: db.workers
+          .filter((w) => p.members.includes(w.id))
+          .map((w) => structuredClone(w)),
         snapshot: structuredClone(events().filter((e) => e.date <= d)),
       });
       break;
@@ -758,4 +855,14 @@ export function apply(db, user, q) {
     ).available;
   }
   return result;
+}
+
+export function scheduled(w, project, day) {
+  const policy = latest(
+    (w.schedules ?? []).filter((v) => v.project === project),
+    day,
+  );
+  return (
+    !policy || policy.weekdays.includes((new Date(day).getUTCDay() + 1) % 7)
+  );
 }

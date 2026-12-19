@@ -201,6 +201,11 @@ void inspect(BuildContext c, Session s, RowData e) {
                   (f) => [
                     f.counter('qty', cats[e['cat']], e['unit']),
                     f.input('reason', 'سبب التصحيح'),
+                    if (f.n('qty') < e['qty'])
+                      f.toggle(
+                        'release',
+                        'إرجاع التخصيص الزائد إلى السند الأصلي ضمن التصحيح',
+                      ),
                   ],
                   (f) => {...f.v, 'job': e['id']},
                   initial: {'qty': e['qty']},

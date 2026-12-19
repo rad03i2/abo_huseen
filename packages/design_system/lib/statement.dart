@@ -20,7 +20,13 @@ Future<void> share(BuildContext c, String text, {bool copy = false}) async {
   }
 }
 
-Future<void> pdf(BuildContext c, Session s, {String? worker}) async {
+Future<void> pdf(
+  BuildContext c,
+  Session s, {
+  String? worker,
+  String? closure,
+  bool compact = false,
+}) async {
   if (s.hidden) {
     message(c, 'أظهر المبالغ أولاً');
     return;
@@ -28,7 +34,7 @@ Future<void> pdf(BuildContext c, Session s, {String? worker}) async {
   try {
     final r = await s.call({
       'action': 'pdf',
-      'args': {'worker': worker},
+      'args': {'worker': worker, 'closure': closure, 'compact': compact},
       'project': s.project['id'],
       'from': s.from,
       'to': s.to,
@@ -243,7 +249,7 @@ List<Widget> statement(
       gap,
       button(
         'معاينة كشف PDF',
-        () => pdf(c, s, worker: contractor ? null : t['id']),
+        () => choosePdf(c, s, worker: contractor ? null : t['id']),
         outline: true,
       ),
       link(
@@ -255,6 +261,13 @@ List<Widget> statement(
       ),
     ]),
     gap,
+    if (!s.manager)
+      for (final v in rows(s.data['closures']))
+        tile(
+          "نسخة ${v['version']} • ${v['date']}",
+          () => choosePdf(c, s, worker: t['id'], closure: v['id']),
+          detail: v['old'] ? 'سابقة' : 'معتمدة',
+        ),
     strong('سجل الحركات'),
     if (list.isEmpty) empty('لا حركات في هذه الفترة'),
     for (final e in list)
@@ -292,6 +305,14 @@ Future<void> historyPage(
 Widget leaveList(BuildContext c, Session s, RowData w) => Column(
   crossAxisAlignment: CrossAxisAlignment.stretch,
   children: [
+    for (final b in rows(w['leaveBalances'])) ...[
+      strong("${b['type']} • متبقّي ${b['remaining']}"),
+      sub(
+        "من ${b['from']} • ممنوح ${b['granted']} • مرحّل ${b['carry']} • تعديل ${b['adjustment']}",
+      ),
+      sub("مستخدم ${b['used']} • قادم ${b['upcoming']}"),
+      small,
+    ],
     for (final group in ['المقبلة', 'المستخدمة']) ...[
       section(group, image: 'beach_with_umbrella'),
       for (final e
@@ -305,3 +326,19 @@ Widget leaveList(BuildContext c, Session s, RowData w) => Column(
     sub('تظهر الإجازات المستخدمة خلال الفترة المحددة'),
   ],
 );
+
+void choosePdf(BuildContext c, Session s, {String? worker, String? closure}) =>
+    menu(c, 'نوع الكشف', [
+      (
+        'مختصر',
+        'clipboard',
+        'ملخّص الأرصدة',
+        () => pdf(c, s, worker: worker, closure: closure, compact: true),
+      ),
+      (
+        'تفصيلي',
+        'receipt',
+        'كل الحركات والأرصدة',
+        () => pdf(c, s, worker: worker, closure: closure),
+      ),
+    ]);

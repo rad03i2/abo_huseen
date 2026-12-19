@@ -98,10 +98,36 @@ export async function serve(store, q) {
   if (op === "version") return { version: db.version };
   if (["read", "getMyStatement", "getContractSummary", "pdf"].includes(op)) {
     check(!u.worker || op !== "getContractSummary");
-    const data = view(db, u, q, op === "pdf");
+    let data;
+    if (op === "pdf" && a.closure) {
+      const { p } = scope(db, u, q.project);
+      const version = db.closures.find(
+        (v) => v.id === a.closure && v.project === p.id,
+      );
+      check(version?.agreement, "النسخة غير متاحة");
+      data = view(
+        {
+          ...db,
+          entries: version.snapshot,
+          projects: [version.agreement],
+          workers: version.roster,
+          closures: [version],
+        },
+        u,
+        { project: p.id, from: version.from, to: version.date },
+        true,
+      );
+      data.issue = {
+        version: version.version,
+        old: !!version.reopened,
+        date: version.created,
+      };
+    } else data = view(db, u, q, op === "pdf");
     if (op === "pdf") {
       check(!u.worker || !a.worker || a.worker === u.worker, "لا صلاحية");
-      return { pdf: await report(data, u.worker ?? a.worker) };
+      return {
+        pdf: await report(data, u.worker ?? a.worker, a.compact === true),
+      };
     }
     if (!u.worker && data.workers) {
       const accounts = await store.accounts(u.org);
@@ -130,6 +156,7 @@ export async function serve(store, q) {
           "adjust",
           "reverseEntry",
           "priceAttendance",
+          "correctWork",
         ].includes(q.command),
     );
     const copy = structuredClone(db);
@@ -172,7 +199,12 @@ export async function serve(store, q) {
     check(w);
     let x = (await store.accounts(u.org)).find((e) => e.worker === w.id);
     if (x) check(await store.verify(u, a.password), wrong);
-    const name = x?.name ?? normalize(a.username);
+    const name =
+      x && op === "disableAccess" ? x.name : normalize(a.username ?? x?.name);
+    if (x && name !== x.name) {
+      check(!(await store.find(name)), "اسم المستخدم غير متاح");
+      x.name = name;
+    }
     check(
       /^[a-z0-9_.-]{3,50}$/.test(name),
       "استخدم حروفاً لاتينية وأرقاماً للاسم",

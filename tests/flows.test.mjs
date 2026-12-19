@@ -531,3 +531,105 @@ test("temporary secret expiration and outstanding old session revocation", async
     Date.now = now;
   }
 });
+test("quantity correction releases surplus atomically and leaves cash intact", async () => {
+  const { read, make, run, go } = await env();
+  const job = (await read()).jobs[0].id;
+  const change = { job, qty: 2, reason: "مراجعة العد" };
+  assert((await go(await make("correctWork", change))).error);
+  const preview = await run("correctWork", { ...change, release: true });
+  assert.equal(preview.released[0].value, 100000);
+  const now = await read();
+  assert.equal(now.contract.cash, 300000);
+  assert.equal(now.contract.balance, -100000);
+  assert.equal(now.free, 100000);
+  assert.equal(now.categories[0].full, 2);
+});
+test("stored statement stays immutable after reopening and current correction", async () => {
+  const { m, read, run, go } = await env("empty");
+  await run(
+    "createProject",
+    {
+      ...t,
+      owner: "مدير",
+      name: "موقع",
+      contractor: "مقاول",
+      currency: "د.ع",
+      label: "المقاول",
+      book: start,
+      rates: ["أساس", "عمود", "سقف", "عمود", "سقف"].map((unit) => ({
+        unit,
+        price: 100000,
+      })),
+    },
+    m,
+    start,
+  );
+  const job = (await run("createWorkBatch", { lines: [{ cat: 0, qty: 4 }] }))
+    .jobs[0].id;
+  await run("closePeriod", { from: start });
+  const data = await read();
+  const closure = data.closures[0].id;
+  await run("reopen", { closure, reason: "بسبب التصحيح" });
+  await run("correctWork", { job, qty: 5, reason: "تصحيح" });
+  const old = await go({
+    ...m,
+    project: data.project.id,
+    action: "pdf",
+    args: { closure, compact: true },
+  });
+  const text = execFileSync("pdftotext", ["-", "-"], {
+    input: Buffer.from(old.pdf, "base64"),
+  }).toString();
+  assert.match(text, /400,000/);
+  assert.doesNotMatch(text, /500,000/);
+  assert.equal((await read()).contract.balance, 500000);
+});
+test("scheduled days and type-specific leave balance exclude future and unpaid days", async () => {
+  const { m, read, run, login } = await env();
+  const user = await login(maher),
+    worker = (await read(user)).workers[0].id;
+  const yesterday = offset(day, -1);
+  await run(
+    "calendar",
+    { worker, weekdays: [(new Date(day).getUTCDay() + 1) % 7] },
+    m,
+    yesterday,
+  );
+  assert.equal((await read(user, { from: yesterday })).workers[0].missing, 1);
+  await run(
+    "setAllowance",
+    {
+      worker,
+      type: "إجازة مدفوعة",
+      grant: 10,
+      carry: 2,
+      adjustment: -1,
+      reason: "اختبار",
+    },
+    m,
+    yesterday,
+  );
+  await run("saveAttendanceBatch", {
+    rows: [
+      { worker, date: yesterday, state: "إجازة غير مدفوعة" },
+      { worker, state: "إجازة مدفوعة" },
+      { worker, state: "إجازة مدفوعة", date: offset(day, 1) },
+    ],
+  });
+  const balance = (await read(user)).workers[0].leaveBalances[0];
+  assert.deepEqual(
+    [balance.used, balance.upcoming, balance.remaining],
+    [1, 1, 10],
+  );
+  await run("editWorker", { worker, name: "اسم جديد" });
+  const issued = await run("reissueActivation", {
+    worker,
+    username: "changed.test",
+    password: args.password,
+  });
+  assert(
+    (await login({ username: issued.username, password: issued.temporary }))
+      .activate,
+  );
+  assert((await login(maher)).error);
+});

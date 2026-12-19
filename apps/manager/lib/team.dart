@@ -245,6 +245,84 @@ void profile(BuildContext c, Session s, String id, [int tab = 0]) {
         gap,
         for (final k in ['phone', 'specialty', 'location'])
           if (w[k]?.isNotEmpty == true) sub(w[k]),
+        link(
+          'تحديث الملف',
+          () => edit(
+            x,
+            s,
+            'بيانات العامل',
+            'editWorker',
+            (f) => [
+              f.input('name', 'الاسم'),
+              f.input('phone', 'الهاتف'),
+              f.input('specialty', 'الاختصاص'),
+              f.location(),
+            ],
+            (f) => {...f.v, 'worker': id},
+            initial: {
+              for (final k in ['name', 'phone', 'specialty', 'location'])
+                k: w[k],
+            },
+            save: 'حفظ البيانات',
+          ),
+        ),
+        link(
+          'أيام الدوام',
+          () => edit(
+            x,
+            s,
+            'جدول العمل في هذا المشروع',
+            'calendar',
+            (f) => [
+              f.day('date', 'من تاريخ'),
+              sub(
+                'تُراجع الأيام المحددة عند إقفال الفترة. لا يغيّر الجدول ما سُجّل فعلاً.',
+              ),
+              for (final d in week) f.toggle(d, d),
+            ],
+            (f) => {
+              'worker': id,
+              'weekdays': [
+                for (final (i, d) in week.indexed)
+                  if (f.v[d] == true) i,
+              ],
+            },
+            initial: {for (final d in week) d: true},
+            review: (f) => week.where((d) => f.v[d] == true).join('، '),
+          ),
+        ),
+        link(
+          'سياسة رصيد الإجازات',
+          () => edit(
+            x,
+            s,
+            'منح رصيد إجازات',
+            'setAllowance',
+            (f) => [
+              f.day('date', 'احتساب الاستخدام من'),
+              f.options('type', 'النوع', marks.sublist(4)),
+              f.input('grant', 'عدد الأيام الممنوحة', numeric: true),
+              f.input('carry', 'المرحّل', numeric: true),
+              f.input('adjustment', 'التعديل', numeric: true),
+              f.toggle('negative', 'التعديل بالسالب'),
+              f.input('reason', 'سبب الاعتماد'),
+            ],
+            (f) => {
+              ...f.v,
+              'worker': id,
+              'adjustment':
+                  f.n('adjustment') * (f.v['negative'] == true ? -1 : 1),
+            },
+            initial: {
+              'type': marks[4],
+              'grant': 0,
+              'carry': 0,
+              'adjustment': 0,
+            },
+            review: (f) =>
+                'استبدال سياسة هذا النوع في المشروع وإعادة حساب المستخدم من ${f.date}؟',
+          ),
+        ),
         strong('شروط الأجر'),
         for (final t in rows(w['rates']))
           sub("${t['date']} • ${s.cash(t['day'])} • ${t['standard']} دقيقة"),
@@ -278,17 +356,17 @@ void access(BuildContext c, Session s, RowData w, {bool disable = false}) {
         ? 'createWorkerAccess'
         : 'reissueActivation',
     (f) => [
-      if (fresh)
-        f.input('username', 'اسم المستخدم')
-      else
-        f.input('password', 'كلمة مرور المدير', secret: true),
+      if (!disable) f.input('username', 'اسم المستخدم'),
+      if (!fresh) f.input('password', 'كلمة مرور المدير', secret: true),
       if (!disable) f.input('hours', 'مدة الصلاحية بالساعات', numeric: true),
       sub('عند إعادة الإصدار يُلغى الدخول السابق.'),
     ],
     (f) => {...f.v, 'worker': w['id']},
     initial: {
       'hours': 24,
-      'username': "${w['code'].toLowerCase()}.${operationId().substring(0, 5)}",
+      'username':
+          w['username'] ??
+          "${w['code'].toLowerCase()}.${operationId().substring(0, 5)}",
     },
     save: disable ? 'تعطيل' : 'إصدار',
     done: (r) {
@@ -665,6 +743,36 @@ class WeekGrid extends StatefulWidget {
 }
 
 class _WeekGrid extends State<WeekGrid> {
+  final names = ScrollController(), grid = ScrollController();
+  bool syncing = false;
+  void follow(ScrollController a, ScrollController b) {
+    if (syncing ||
+        !a.hasClients ||
+        !b.hasClients ||
+        !b.position.hasContentDimensions)
+      return;
+    syncing = true;
+    try {
+      b.jumpTo(a.offset.clamp(0, b.position.maxScrollExtent));
+    } finally {
+      syncing = false;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    names.addListener(() => follow(names, grid));
+    grid.addListener(() => follow(grid, names));
+  }
+
+  @override
+  void dispose() {
+    names.dispose();
+    grid.dispose();
+    super.dispose();
+  }
+
   late String start = saturday(widget.s.today);
   late Future<RowData> data = load();
   late int version = widget.s.data['version'];
@@ -707,7 +815,10 @@ class _WeekGrid extends State<WeekGrid> {
             color: today ? const Color(0xffe6f4f2) : Colors.white,
             border: Border.all(color: line),
           ),
-          child: Text(value, textAlign: TextAlign.center, style: font(14)),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(value, textAlign: TextAlign.center, style: font(14)),
+          ),
         ),
       ),
     );
@@ -726,84 +837,108 @@ class _WeekGrid extends State<WeekGrid> {
             if (snap.hasError) return link('إعادة المحاولة', () => move(0));
             if (!snap.hasData) return const LinearProgressIndicator();
             final all = rows(snap.data!['workers']);
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Column(
-                  children: [
-                    cell('العامل', () => move(0), width: 84),
-                    for (final w in all)
-                      cell(w['name'], () => profile(c, s, w['id']), width: 84),
-                  ],
-                ),
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        for (final (i, d) in between(
-                          start,
-                          shift(start, 6),
-                        ).indexed)
-                          Column(
+            final dates = between(start, shift(start, 6));
+            final scale = MediaQuery.textScalerOf(c).scale(14) / 14;
+            final dayWidth = 68.0 * scale.clamp(1, 2);
+            final nameWidth = 84.0 * scale.clamp(1, 1.5);
+            final summaryWidth = 146.0 * scale.clamp(1, 2);
+            Widget attendanceCell(RowData w, String d) {
+              final e = rows(w['history'])
+                  .where((e) => e['kind'] == 'attendance' && e['date'] == d)
+                  .firstOrNull;
+              return cell(
+                e == null
+                    ? '—'
+                    : e['state'] == 'ساعات'
+                    ? clock(e['minutes'])
+                    : symbols[marks.indexOf(e['state'])],
+                () => e == null
+                    ? attendance(c, s, date: d, worker: w['id'])
+                    : inspect(c, s, e),
+                width: dayWidth,
+                today: d == s.today,
+                semantics:
+                    "${w['name']} ${pretty(d)} ${e?['state'] ?? 'غير مسجل'} إضافي ${e?['overtime'] ?? 0} دقيقة",
+              );
+            }
+
+            Widget fixedColumn(
+              Widget header,
+              ScrollController controller,
+              Widget Function(RowData) buildRow,
+            ) {
+              return Column(
+                children: [
+                  header,
+                  Expanded(
+                    child: ListView.builder(
+                      physics: const ClampingScrollPhysics(),
+                      controller: controller,
+                      itemExtent: h,
+                      itemCount: all.length,
+                      itemBuilder: (c, index) => buildRow(all[index]),
+                    ),
+                  ),
+                ],
+              );
+            }
+
+            return SizedBox(
+              height: h * (1 + all.length.clamp(0, 6)),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: nameWidth,
+                    child: fixedColumn(
+                      cell('العامل', () => move(0), width: nameWidth),
+                      names,
+                      (w) => cell(
+                        w['name'],
+                        () => profile(c, s, w['id']),
+                        width: nameWidth,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: SizedBox(
+                        width: 7 * dayWidth + summaryWidth,
+                        child: fixedColumn(
+                          Row(
                             children: [
-                              cell(
-                                '${week[i]}\n${dt(d).day}',
-                                () => attendance(c, s, date: d),
-                                today: d == s.today,
-                              ),
-                              for (final w in all)
-                                Builder(
-                                  builder: (_) {
-                                    final e = rows(w['history'])
-                                        .where(
-                                          (e) =>
-                                              e['kind'] == 'attendance' &&
-                                              e['date'] == d,
-                                        )
-                                        .firstOrNull;
-                                    return cell(
-                                      e == null
-                                          ? '—'
-                                          : e['state'] == 'ساعات'
-                                          ? clock(e['minutes'])
-                                          : symbols[marks.indexOf(e['state'])],
-                                      () => e == null
-                                          ? attendance(
-                                              c,
-                                              s,
-                                              date: d,
-                                              worker: w['id'],
-                                            )
-                                          : inspect(c, s, e),
-                                      today: d == s.today,
-                                      semantics:
-                                          "${w['name']} ${pretty(d)} ${e?['state'] ?? 'غير مسجل'} إضافي ${e?['overtime'] ?? 0} دقيقة",
-                                    );
-                                  },
+                              for (final (i, d) in dates.indexed)
+                                cell(
+                                  '${week[i]}\n${dt(d).day}',
+                                  () => attendance(c, s, date: d),
+                                  width: dayWidth,
+                                  today: d == s.today,
                                 ),
+                              cell(
+                                'مكافئ • إضافي • أجر',
+                                () => move(0),
+                                width: summaryWidth,
+                              ),
                             ],
                           ),
-                        Column(
-                          children: [
-                            cell(
-                              'مكافئ • إضافي • أجر',
-                              () => move(0),
-                              width: 146,
-                            ),
-                            for (final w in all)
+                          grid,
+                          (w) => Row(
+                            children: [
+                              for (final day in dates) attendanceCell(w, day),
                               cell(
                                 "${w['equivalent']} • ${s.cash(w['extra'], unit: false)}\n${s.cash(w['earned'], unit: false)}",
                                 () => profile(c, s, w['id']),
-                                width: 146,
+                                width: summaryWidth,
                               ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ],
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             );
           },
         ),

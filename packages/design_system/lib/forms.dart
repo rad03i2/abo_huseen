@@ -288,6 +288,7 @@ Future<RowData?> edit(
                   'adjust',
                   'reverseEntry',
                   'priceAttendance',
+                  'correctWork',
                 };
                 if (s.manager && serverReview.contains(op)) {
                   final preview = await s.call({
