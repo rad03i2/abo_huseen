@@ -54,7 +54,25 @@ jobs:
           path: dist/*.apk
           compression-level: 0
           if-no-files-found: error
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.5'
+          channel: stable
       - run: |
+          npm ci --omit=dev
+          flutter pub get --enforce-lockfile
+          status=0
           for dir in packages/data apps/manager apps/worker; do
-            (cd "$dir" && flutter test --no-pub)
+            (cd "$dir" && flutter test --no-pub -r expanded) || status=1
           done
+          exit "$status"
