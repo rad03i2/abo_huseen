@@ -1,0 +1,12 @@
+name: domain
+version: 1.0.0+1
+publish_to: none
+resolution: workspace
+environment:
+  sdk: ^3.10.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+dependencies:
+  flutter:
+    sdk: flutter

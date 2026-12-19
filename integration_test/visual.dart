@@ -1,0 +1,118 @@
+import 'dart:io';
+import 'dart:convert';
+import 'package:flutter/services.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:design_system/design_system.dart' hide find;
+
+class Fixture implements Transport {
+  Fixture(this.snapshot);
+  final RowData snapshot;
+  @override
+  Future<RowData> send(RowData q) async => q['action'] == 'login'
+      ? {'token': 'test', 'username': snapshot['username']}
+      : snapshot;
+}
+
+void visual(bool manager, Widget Function(Session) app) {
+  final role = manager ? 'manager' : 'worker';
+  testWidgets('Arabic $role screens and large text', (t) async {
+    final r = await t.runAsync(
+      () => Process.run('node', ['../../integration_test/fixture.mjs', role]),
+    );
+    expect(r!.exitCode, 0, reason: r.stderr);
+    final fixture = Fixture(jsonDecode(r.stdout));
+    final s = Session(manager, api: fixture);
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(390, 844);
+    final fonts = FontLoader('packages/design_system/Plex');
+    for (final weight in ['Regular', 'Medium', 'SemiBold', 'Bold']) {
+      fonts.addFont(
+        rootBundle.load(
+          'packages/design_system/assets/fonts/IBMPlexSansArabic-$weight.ttf',
+        ),
+      );
+    }
+    await fonts.load();
+    for (final name in ['Regular', 'Filled']) {
+      await (FontLoader(
+            'packages/fluentui_system_icons/FluentSystemIcons-$name',
+          )..addFont(
+            rootBundle.load(
+              'packages/fluentui_system_icons/fonts/FluentSystemIcons-$name.ttf',
+            ),
+          ))
+          .load();
+    }
+    final key = GlobalKey();
+    await t.pumpWidget(RepaintBoundary(key: key, child: app(s)));
+    Future<void> shot(String name) async {
+      await t.pumpAndSettle();
+      await t.runAsync(() async {
+        await Future.delayed(const Duration(milliseconds: 160));
+      });
+      await t.pump();
+      await t.pumpAndSettle();
+      await expectLater(
+        find.byKey(key),
+        matchesGoldenFile('../../../docs/screens/$role-$name.png'),
+      );
+    }
+
+    Future<void> tap(String text) async {
+      await t.tap(find.text(text).hitTestable().first);
+      await t.pumpAndSettle();
+    }
+
+    await shot('login');
+    await tap(manager ? 'المدير' : 'ماهر');
+    await tap('تسجيل الدخول');
+    s.updated = '2026-12-19 18:00';
+    s.toggle();
+    s.toggle();
+    expect(find.text('الرئيسية'), findsOneWidget);
+    expect(
+      t.getCenter(find.text('الرئيسية')).dx,
+      greaterThan(t.getCenter(find.text('المزيد')).dx),
+    );
+    await shot('home');
+    for (final width in [320, 360, 430, 800]) {
+      t.view.physicalSize = Size(width.toDouble(), 844);
+      await shot('home-$width');
+    }
+    t.view.physicalSize = const Size(320, 844);
+    t.platformDispatcher.textScaleFactorTestValue = 2;
+    await shot('large');
+    t.platformDispatcher.clearTextScaleFactorTestValue();
+    t.view.physicalSize = const Size(390, 844);
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip(manager ? 'إضافة حركة' : 'إجراءات حسابي'));
+    await shot('actions');
+    if (manager) {
+      await tap('تسجيل شغل');
+      await shot('work');
+      await t.tap(find.byTooltip('زيادة الأساسات'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('يصبح 8'), findsOneWidget);
+      await t.tap(find.byTooltip('إغلاق'));
+      await t.pumpAndSettle();
+      await tap('تأكيد');
+      await tap('العمال');
+      await shot('team');
+      await tap('سجل الأسبوع');
+      await shot('week');
+      await tap('المالية');
+      await shot('money');
+    } else {
+      await tap('إجازاتي');
+      await shot('leave');
+      await t.tap(find.byTooltip('رجوع'));
+      await t.pumpAndSettle();
+      await tap('أموالي');
+      await shot('statement');
+      await tap('يومياتي');
+      await shot('week');
+    }
+    await t.pumpWidget(const SizedBox());
+  });
+}

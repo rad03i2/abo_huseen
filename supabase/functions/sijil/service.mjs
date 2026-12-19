@@ -1,0 +1,225 @@
+import { createHash, randomBytes } from "node:crypto";
+import { apply, scope } from "./commands.mjs";
+import { view } from "./view.mjs";
+import { check, Invalid, num, one, str } from "./rules.mjs";
+import { report } from "./statement.mjs";
+
+const hash = (s) => createHash("sha256").update(s).digest("hex");
+const secret = () => randomBytes(24).toString("base64url");
+export const normalize = (s) => str(s, true).toLowerCase();
+const wrong = "تحقق من اسم المستخدم وكلمة المرور";
+export const expired = "انتهت الجلسة، سجّل الدخول مجدداً";
+export function status(u) {
+  return !u
+    ? "لم يُفعّل"
+    : u.disabled
+      ? "موقوف"
+      : !u.activation
+        ? "نشط"
+        : u.until <= Date.now()
+          ? "انتهت صلاحية رمز الدخول"
+          : "بانتظار أول دخول";
+}
+// The adapter serializes each transaction. Only authentication failures that
+// consume a rate-limit attempt return normally instead of rolling back.
+export async function serve(store, q) {
+  check(q && typeof q === "object");
+  const a = q.args ?? {},
+    op = q.action;
+  if (op === "login" || op === "activate") {
+    const name = normalize(a.username),
+      u = await store.find(name);
+    if (!u || u.disabled || u.locked > Date.now()) return { error: wrong };
+    const fail = async () => {
+      if (++u.attempts >= 5) {
+        u.locked = Date.now() + 600000;
+        u.attempts = 0;
+      }
+      await store.save(u);
+      return { error: wrong };
+    };
+    let token;
+    if (q.role !== (u.worker ? "worker" : "manager") && u.activation)
+      return { error: wrong };
+    if (u.activation) {
+      if (u.until <= Date.now() || hash(a.password) !== u.activation)
+        return fail();
+      if (op === "login") return { activate: true };
+      check(
+        a.next?.length >= 10 && a.next !== a.password,
+        "اختر كلمة مختلفة من 10 أحرف على الأقل",
+      );
+      await store.password(u, a.next);
+      delete u.activation;
+      u.sessions = [];
+      token = await store.verify(u, a.next);
+    } else {
+      if (op !== "login") return fail();
+      token = await store.verify(u, a.password);
+    }
+    if (!token) return fail();
+    if (q.role !== (u.worker ? "worker" : "manager"))
+      return {
+        error: u.worker ? "استخدم تطبيق العامل" : "استخدم تطبيق المدير",
+      };
+    u.sessions = [
+      ...(u.sessions ?? []).slice(-4),
+      {
+        digest: hash(token),
+        session: store.sessionId?.(token),
+        expires: Date.now() + 8 * 3600000,
+      },
+    ];
+    u.attempts = 0;
+    await store.save(u);
+    return { token, username: u.name };
+  }
+  const u = await store.find(normalize(q.username));
+  check(
+    u &&
+      !u.disabled &&
+      !u.activation &&
+      u.sessions.some(
+        (s) => s.digest === hash(q.token ?? "") && s.expires > Date.now(),
+      ) &&
+      (await store.valid(u, q.token)),
+    expired,
+  );
+  if (op === "logout" || op === "changePassword") {
+    if (op === "changePassword") {
+      check(a.next?.length >= 10 && (await store.verify(u, a.password)), wrong);
+      await store.password(u, a.next);
+      u.sessions = [];
+    } else u.sessions = u.sessions.filter((s) => s.digest !== hash(q.token));
+    await store.save(u);
+    return {};
+  }
+  const db = await store.load(u.org);
+  if (op === "version") return { version: db.version };
+  if (["read", "getMyStatement", "getContractSummary", "pdf"].includes(op)) {
+    check(!u.worker || op !== "getContractSummary");
+    const data = view(db, u, q, op === "pdf");
+    if (op === "pdf") {
+      check(!u.worker || !a.worker || a.worker === u.worker, "لا صلاحية");
+      return { pdf: await report(data, u.worker ?? a.worker) };
+    }
+    if (!u.worker && data.workers) {
+      const accounts = await store.accounts(u.org);
+      for (const w of data.workers) {
+        const x = accounts.find((e) => e.worker === w.id);
+        w.access = status(x);
+        w.username = x?.name;
+        w.issued = x?.issued;
+      }
+    }
+    return data;
+  }
+  if (op === "preview") {
+    check(
+      !u.worker &&
+        [
+          "saveAttendanceBatch",
+          "receiveContractorPayment",
+          "allocateExistingReceipt",
+          "refundContractorPayment",
+          "postWorkerPayment",
+          "recordWorkerReturn",
+          "reviewRequest",
+          "opening",
+          "expandOpening",
+          "adjust",
+          "reverseEntry",
+          "priceAttendance",
+        ].includes(q.command),
+    );
+    const copy = structuredClone(db);
+    const result = apply(copy, u, { ...q, action: q.command });
+    const after = view(copy, u, {
+      project: q.project,
+      from: q.date,
+      to: q.date,
+    });
+    if (["opening", "expandOpening"].includes(q.command))
+      result.after = after.contract.balance;
+    return result;
+  }
+  const key = str(q.key, true);
+  const fingerprint = hash(
+    JSON.stringify([
+      op,
+      q.project,
+      q.date,
+      q.version,
+      { ...a, password: undefined },
+    ]),
+  );
+  const previous = await store.operation(u.org, u.uid, key);
+  if (previous) {
+    check(
+      previous.fingerprint === fingerprint,
+      "مفتاح العملية مستخدم لمحتوى مختلف",
+    );
+    return previous.result;
+  }
+  if (
+    ["createWorkerAccess", "reissueActivation", "disableAccess"].includes(op)
+  ) {
+    check(!u.worker && db.version === q.version);
+    const { p } = scope(db, u, q.project);
+    const w = db.workers.find(
+      (w) => w.id === a.worker && p.members.includes(w.id),
+    );
+    check(w);
+    let x = (await store.accounts(u.org)).find((e) => e.worker === w.id);
+    if (x) check(await store.verify(u, a.password), wrong);
+    const name = x?.name ?? normalize(a.username);
+    check(
+      /^[a-z0-9_.-]{3,50}$/.test(name),
+      "استخدم حروفاً لاتينية وأرقاماً للاسم",
+    );
+    if (!x) {
+      check(
+        op === "createWorkerAccess" && !(await store.find(name)),
+        "اسم المستخدم غير متاح",
+      );
+      x = await store.create(name, w.id, u.org);
+    } else
+      check(op !== "createWorkerAccess", "الدخول موجود، استخدم إعادة الإصدار");
+    const temporary = secret(),
+      until = Date.now() + num(a.hours ?? 24, 1, 168) * 3600000;
+    Object.assign(x, {
+      sessions: [],
+      activation: hash(temporary),
+      issued: new Date().toISOString(),
+      until,
+      disabled: op === "disableAccess",
+      attempts: 0,
+      locked: 0,
+    });
+    await store.save(x);
+    db.audit.push({
+      id: crypto.randomUUID(),
+      version: ++db.version,
+      actor: u.name,
+      project: p.id,
+      created: x.issued,
+      date: q.date,
+      action: op,
+      worker: w.id,
+    });
+    const result = { username: name, until, version: db.version };
+    await store.commit(db, u, key, { fingerprint, result });
+    return x.disabled ? result : { ...result, temporary };
+  }
+  const result = apply(db, u, q);
+  await store.commit(db, u, key, { fingerprint, result });
+  return result;
+}
+export function failure(e) {
+  return {
+    error:
+      e instanceof Invalid
+        ? e.message
+        : "تعذّر إكمال العملية، راجع البيانات وحاول مجدداً",
+  };
+}

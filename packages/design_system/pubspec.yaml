@@ -1,0 +1,32 @@
+name: design_system
+version: 1.0.0+1
+publish_to: none
+resolution: workspace
+environment:
+  sdk: ^3.10.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+dependencies:
+  flutter:
+    sdk: flutter
+  domain: any
+  data: any
+  flutter_localizations:
+    sdk: flutter
+  fluentui_system_icons: 1.1.273
+flutter:
+  assets:
+    - assets/icons/
+    - assets/MIT.txt
+    - assets/fonts/OFL.txt
+  fonts:
+    - family: Plex
+      fonts:
+        - asset: assets/fonts/IBMPlexSansArabic-Regular.ttf
+        - asset: assets/fonts/IBMPlexSansArabic-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/IBMPlexSansArabic-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/IBMPlexSansArabic-Bold.ttf
+          weight: 700

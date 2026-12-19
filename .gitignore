@@ -1,0 +1,11 @@
+.dart_tool/
+build/
+node_modules/
+.env*
+!.env.example
+*.iml
+.idea/
+**/.flutter-plugins*
+**/.gradle/
+local.properties
+.DS_Store

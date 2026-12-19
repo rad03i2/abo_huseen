@@ -1,0 +1,210 @@
+import { scope } from "./commands.mjs";
+import {
+  check,
+  date,
+  days,
+  latest,
+  offset,
+  settle,
+  sum,
+  today,
+  totals,
+} from "./rules.mjs";
+export function view(db, user, q = {}, full = false) {
+  const { p, allowed } = scope(db, user, q.project);
+  const self = user.worker,
+    now = today(),
+    from = date(q.from ?? now),
+    to = date(q.to ?? now);
+  days(from, to);
+  const out = {
+    version: db.version,
+    today: now,
+    username: user.name,
+    projects: allowed.map(({ id, name, archived }) => ({ id, name, archived })),
+  };
+  if (!p) return out;
+  Object.assign(out, {
+    from,
+    to,
+    project: self
+      ? {
+          id: p.id,
+          name: p.name,
+          currency: p.currency,
+          options: p.options,
+          arabic: p.arabic,
+        }
+      : p,
+  });
+  const dates = days(from, to);
+  const entries = db.entries
+    .filter(
+      (e) => !e.void && e.project === p.id && (!self || e.worker === self),
+    )
+    .sort(
+      (a, b) =>
+        a.date.localeCompare(b.date) ||
+        a.version - b.version ||
+        a.order - b.order,
+    );
+  const related = new Map();
+  for (const e of entries) {
+    if (!related.has(e.worker)) related.set(e.worker, []);
+    related.get(e.worker).push(e);
+  }
+  const limit = full ? Infinity : 100;
+  function statement(k) {
+    const rows = related.get(k) ?? [];
+    const t = totals(rows, from, to);
+    t.count = t.history.length;
+    t.history = t.history.reverse().slice(q.skip ?? 0, (q.skip ?? 0) + limit);
+    return t;
+  }
+  out.workers = db.workers
+    .filter((w) => p.members.includes(w.id) && (!self || self === w.id))
+    .map((w) => {
+      const rows = related.get(w.id) ?? [];
+      const sanitize = ({ internal, actor, group, reference, method, ...e }) =>
+        e;
+      const day = rows.find((e) => e.date === now && e.kind === "attendance");
+      const s = statement(w.id);
+      const recorded = new Set(
+        rows.filter((e) => e.kind === "attendance").map((e) => e.date),
+      );
+      s.missing = dates.filter(
+        (day) =>
+          day <= now &&
+          day >= w.start &&
+          day > (p.cut ?? "") &&
+          !recorded.has(day),
+      ).length;
+      const upcoming = rows
+        .filter(
+          (e) =>
+            e.kind === "attendance" &&
+            e.date > now &&
+            e.state.startsWith("إجازة"),
+        )
+        .slice(0, 31);
+      if (self)
+        return {
+          id: w.id,
+          name: w.name,
+          code: w.code,
+          start: w.start,
+          day: day && sanitize(day),
+          upcoming: upcoming.map(sanitize),
+          ...s,
+          history: s.history.map(sanitize),
+        };
+      return {
+        ...w,
+        ...s,
+        day,
+        upcoming,
+        assigned: db.projects
+          .filter(
+            (o) =>
+              o.members.includes(w.id) &&
+              o.currency === p.currency &&
+              !o.archived,
+          )
+          .map((o) => o.id),
+        current: latest(w.rates, to),
+      };
+    });
+  out.requests = db.requests
+    .filter((r) => r.project === p.id && (!self || r.worker === self))
+    .slice(-limit)
+    .reverse()
+    .map((r) => ({ ...r }));
+  if (!self)
+    for (const r of out.requests)
+      if (r.type === "correction")
+        r.source = entries.find((e) => e.id === r.entry);
+  out.closures = db.closures
+    .filter((c) => c.project === p.id)
+    .map(({ id, date, from, version, reopened }) => ({
+      id,
+      date,
+      from,
+      version,
+      old: !!reopened,
+    }));
+  if (self) return out;
+  const contract = entries.filter((e) => !e.worker && e.date <= to);
+  const { jobs, receipts, allocations } = settle(contract);
+  const reversed = new Set(
+    contract.filter((e) => e.reverse).map((e) => e.reverse),
+  );
+  const available = receipts.filter((r) => !reversed.has(r.id));
+  out.free = sum(available, (r) => r.available);
+  out.categories = p.prices[0].rates.map((r, i) => {
+    const all = jobs.filter((e) => e.cat === i),
+      recent = all.filter((e) => e.date >= from);
+    const counts = (rows) =>
+      Object.fromEntries(
+        [
+          "qty",
+          "full",
+          "partial",
+          "unknown",
+          "allocated",
+          "remaining",
+          "amount",
+        ].map((k) => [k, sum(rows, (e) => e[k])]),
+      );
+    return { ...counts(all), recent: counts(recent), unit: r.unit };
+  });
+  out.contract = statement(undefined);
+  out.short = contract.find((e) => e.kind === "opening" && e.review);
+  out.contract.unmatched = !!out.short;
+  out.contract.adjustments = sum(
+    contract.filter((e) => ["adjust", "reverse"].includes(e.kind)),
+    (e) => e.amount,
+  );
+  out.contract.reconciliation =
+    sum(jobs, (j) => j.remaining) -
+    out.free +
+    sum(
+      contract.filter(
+        (e) =>
+          ["adjust", "opening"].includes(e.kind) ||
+          (e.kind === "reverse" && !receipts.some((r) => r.id === e.reverse)),
+      ),
+      (e) => e.amount,
+    );
+  check(
+    out.contract.reconciliation === out.contract.balance,
+    "اختلاف في مطابقة الحساب",
+  );
+
+  out.jobs = jobs.reverse().slice(0, limit);
+  out.receipts = available.reverse().slice(0, limit);
+  out.allocations = allocations.reverse().slice(0, limit);
+  out.plans = contract
+    .filter((e) => e.kind === "plan")
+    .map((e) => ({
+      ...e,
+      left:
+        e.qty -
+        sum(
+          jobs.filter((j) => j.plan === e.id),
+          (j) => j.qty,
+        ),
+    }))
+    .filter((e) => e.left);
+  out.audit = db.audit
+    .filter((a) => a.project === p.id)
+    .slice(-limit)
+    .reverse();
+  out.others = db.workers
+    .filter((w) => !p.members.includes(w.id))
+    .map(({ name, id, code }) => ({ name, id, code }));
+  out.recent = entries
+    .filter((e) => e.date >= from && e.date <= to)
+    .sort((a, b) => b.version - a.version)
+    .slice(0, limit);
+  return out;
+}

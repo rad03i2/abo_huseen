@@ -1,0 +1,167 @@
+import { Buffer } from "node:buffer";
+import postgres from "postgres";
+import { serve, failure } from "./service.mjs";
+import { check } from "./rules.mjs";
+
+const env = (name: string) => {
+  const value = Deno.env.get(name);
+  if (!value) throw Error(name);
+  return value;
+};
+const base = env("SUPABASE_URL") + "/auth/v1";
+const service = env("SUPABASE_SERVICE_ROLE_KEY");
+const pool = postgres(env("SUPABASE_DB_URL"), {
+  prepare: false,
+  max: 2,
+  idle_timeout: 15,
+  ssl: {
+    rejectUnauthorized: true,
+    ca: Deno.env.get("SIJIL_CA_PEM") || undefined,
+  },
+});
+type Item = Record<string, any>;
+async function auth(
+  route: string,
+  method: string,
+  body?: Item,
+  token?: string,
+) {
+  const r = await fetch(base + route, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      apikey: service,
+      Authorization: "Bearer " + (token ?? service),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (r.status >= 500 || r.status === 429) throw Error("auth unavailable");
+  return r.ok ? await r.json() : null;
+}
+const tables: Record<string, string> = {
+  projects: "projects",
+  workers: "workers",
+  entries: "ledger_entries",
+  requests: "worker_requests",
+  closures: "period_closures",
+  audit: "audit_events",
+};
+const response = (data: unknown) =>
+  Response.json(data, { headers: { "Cache-Control": "no-store" } });
+Deno.serve(async (request) => {
+  if (request.method !== "POST") return new Response(null, { status: 405 });
+  let provisioned: string | undefined;
+  try {
+    const text = await request.text();
+    if (text.length > 1000000) return new Response(null, { status: 413 });
+    const q = JSON.parse(text);
+    const result = await pool.begin(async (sql) => {
+      const before = new Map<string, string>();
+      const membership = (r: Item) => ({
+        ...r.security_state,
+        uid: r.uid,
+        name: r.username,
+        org: r.org,
+        worker: r.worker ?? undefined,
+        disabled: r.disabled,
+      });
+      let version = 0;
+      const store = {
+        sessionId(token: string) {
+          return JSON.parse(
+            Buffer.from(token.split(".")[1], "base64url").toString("utf8"),
+          ).session_id;
+        },
+        async find(name: string) {
+          const [r] =
+            await sql`select * from sijil.memberships where username=${name} for update`;
+          if (r) return membership(r);
+        },
+        async accounts(org: string) {
+          return (
+            await sql`select * from sijil.memberships where org=${org}`
+          ).map(membership);
+        },
+        async save(user: Item) {
+          const { uid, name, org, worker, disabled, ...state } = user;
+          await sql`update sijil.memberships set security_state=${sql.json(state)},disabled=${!!disabled} where uid=${uid} and org=${org}`;
+        },
+        async verify(u: Item, password: string) {
+          const [a] = await sql`select email from auth.users where id=${u.uid}`;
+          if (!a || !password) return;
+          const r = await auth("/token?grant_type=password", "POST", {
+            email: a.email,
+            password,
+          });
+          if (r?.user?.id === u.uid) return r.access_token;
+        },
+        async valid(u: Item, token: string) {
+          return (await auth("/user", "GET", undefined, token))?.id === u.uid;
+        },
+        async password(u: Item, password: string) {
+          check(
+            await auth("/admin/users/" + u.uid, "PUT", { password }),
+            "تعذّر تعيين كلمة المرور",
+          );
+        },
+        async create(name: string, worker: string, org: string) {
+          const email = crypto.randomUUID() + "@" + env("SIJIL_AUTH_DOMAIN");
+          const created = await auth("/admin/users", "POST", {
+            email,
+            email_confirm: true,
+            password: crypto.randomUUID() + crypto.randomUUID(),
+          });
+          check(created?.id, "تعذّر تفعيل الحساب");
+          provisioned = created.id;
+          const [r] =
+            await sql`insert into sijil.memberships(uid,org,username,worker) values(${created.id},${org},${name},${worker}) returning *`;
+          return membership(r);
+        },
+        async load(org: string) {
+          const [row] =
+            await sql`select version from sijil.organizations where id=${org} for update`;
+          version = Number(row.version);
+          const db: Item = { version };
+          if (q.action === "version") return db;
+          for (const [key, table] of Object.entries(tables)) {
+            const records =
+              await sql`select body from sijil.${sql(table)} where org=${org} order by (body->>'version')::bigint nulls last,body->>'created',(body->>'order')::int,id`;
+            db[key] = records.map(({ body }) => {
+              before.set(body.id, JSON.stringify(body));
+              return body;
+            });
+          }
+          return db;
+        },
+        async operation(org: string, uid: string, key: string) {
+          const [r] =
+            await sql`select fingerprint,result from sijil.operation_keys where org=${org} and actor=${uid} and key=${key}`;
+          return r;
+        },
+        async commit(db: Item, user: Item, key: string, op: Item) {
+          const delta: Item = {};
+          for (const k of Object.keys(tables))
+            delta[k] = db[k].filter(
+              (r: Item) => before.get(r.id) !== JSON.stringify(r),
+            );
+          await sql`select sijil.post(${user.org},${user.uid},${version},${key},${op.fingerprint},${sql.json(op.result)},${sql.json(delta)})`;
+        },
+      };
+      return await serve(store, q);
+    });
+    return response(result);
+  } catch (e) {
+    if (provisioned) {
+      // Resolve an ambiguous commit before compensating. Unlinked identities
+      // have no membership, no session capability and no access through RLS.
+      try {
+        const [linked] =
+          await pool`select 1 from sijil.memberships where uid=${provisioned}`;
+        if (!linked) await auth("/admin/users/" + provisioned, "DELETE");
+      } catch {
+        /* leave unlinked for operator review */
+      }
+    }
+    return response(failure(e));
+  }
+});

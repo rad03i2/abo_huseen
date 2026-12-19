@@ -1,0 +1,10 @@
+name: sijil_workspace
+publish_to: none
+environment:
+  sdk: ^3.10.0
+workspace:
+  - apps/manager
+  - apps/worker
+  - packages/domain
+  - packages/data
+  - packages/design_system
