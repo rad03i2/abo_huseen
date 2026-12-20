@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:design_system/design_system.dart' hide find;
 
@@ -53,10 +54,13 @@ void visual(bool manager, Widget Function(Session) app) {
       });
       await t.pump();
       await t.pumpAndSettle();
-      await expectLater(
-        find.byKey(key),
-        matchesGoldenFile('../../../docs/screens/$role-$name.png'),
-      );
+      // Check the rendered screen in memory at every size without publishing
+      // screenshots of financial or worker information to the repository.
+      expect(t.takeException(), isNull, reason: '$role/$name');
+      final boundary = key.currentContext!.findRenderObject() as RenderRepaintBoundary;
+      expect(boundary.size.width, greaterThan(0), reason: name);
+      expect(boundary.size.height, greaterThan(0), reason: name);
+      expect(boundary.debugNeedsPaint, isFalse, reason: name);
     }
 
     Future<void> tap(String text) async {
@@ -101,6 +105,10 @@ void visual(bool manager, Widget Function(Session) app) {
       await shot('team');
       await tap('يوميات العمال');
       await shot('attendance');
+      expect(find.text('تاريخ اليومية'), findsOneWidget);
+      expect(find.text('موقع العمل • اختياري'), findsNothing);
+      expect(find.text('كامل').hitTestable(), findsWidgets);
+      expect(find.text('نصف').hitTestable(), findsWidgets);
       await t.tap(find.byTooltip('إغلاق'));
       await t.pumpAndSettle();
       await tap('سجل الأسبوع');
