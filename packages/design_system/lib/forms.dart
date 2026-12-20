@@ -319,10 +319,21 @@ Future<RowData?> edit(
                       "${row['name']} • ${row['date']} • ${row['state']} • ${row['minutes']} د + ${row['overtime']} د • ${row['pending'] ? 'غير مسعر' : s.cash(row['amount'])}",
                   ].join('\n');
                 }
-                if (!ctx.mounted || (reviewCard == null
+                if (!ctx.mounted) return;
+                final approved = reviewCard == null
                     ? await confirm(ctx, 'مراجعة واعتماد', text)
-                    : await showDialog<bool>(context:ctx,builder:(x)=>AlertDialog(title:strong('مراجعة واعتماد'),content:SingleChildScrollView(child:reviewCard(f)),actions:[link('رجوع',()=>Navigator.pop(x,false)),button('تأكيد الحفظ',()=>Navigator.pop(x,true))])) != true)
-                  return;
+                    : await showDialog<bool>(
+                        context: ctx,
+                        builder: (x) => AlertDialog(
+                          title: strong('مراجعة واعتماد'),
+                          content: SingleChildScrollView(child: reviewCard(f)),
+                          actions: [
+                            link('رجوع', () => Navigator.pop(x, false)),
+                            button('تأكيد الحفظ', () => Navigator.pop(x, true)),
+                          ],
+                        ),
+                      );
+                if (approved != true || !ctx.mounted) return;
               }
               pending = s.command(
                 action?.call(f) ?? op,
