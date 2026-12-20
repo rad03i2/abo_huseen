@@ -9,7 +9,7 @@
     <application
         android:allowBackup="false"
         android:usesCleartextTraffic="${localDemo}"
-        android:label="سِجلّ | العامل"
+        android:label="العامل"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <service android:name="iq.sijil.common.SijilLiveSync" android:foregroundServiceType="dataSync" android:exported="false"/>

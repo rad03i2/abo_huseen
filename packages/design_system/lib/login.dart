@@ -60,14 +60,9 @@ class _Login extends State<Login> {
                 children: [
                   Row(
                     children: [
-                      art(
-                        manager
-                            ? 'rescue_workers_helmet'
-                            : 'identification_card',
-                        70,
-                      ),
+                      art(manager ? 'role_manager' : 'role_worker', 70),
                       const SizedBox(width: 16),
-                      strong("سِجلّ  |  ${manager ? 'المدير' : 'العامل'}"),
+                      Expanded(child: title(manager ? 'دخول المدير' : 'دخول العامل')),
                     ],
                   ),
                   const SizedBox(height: 24),
@@ -173,7 +168,14 @@ class _Login extends State<Login> {
 
 List<Widget> account(BuildContext c, Session s) => [
   const InstalledVersion(),
-  panel([tile('تحديث التطبيق',()=>checkUpdate(c,s),image:'open_file_folder',detail:'البحث عن أحدث إصدار على GitHub')]),
+  panel([
+    tile(
+      'تحديث التطبيق',
+      () => checkUpdate(c, s),
+      image: 'open_file_folder',
+      detail: 'البحث عن أحدث إصدار على GitHub',
+    ),
+  ]),
   gap,
   section('الحساب', image: 'locked_with_key'),
   panel([

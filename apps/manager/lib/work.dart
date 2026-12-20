@@ -1,29 +1,237 @@
 part of 'main.dart';
 
-List<Widget> categories(BuildContext c, Session s, bool period) {
-  return [
-    for (final (i, r) in rows(s.data['categories']).indexed)
-      Builder(
-        builder: (ctx) {
-          final v = period ? r['recent'] : r;
-          return Padding(padding: const EdgeInsets.only(bottom:10),child:InkWell(
-            borderRadius:radius(18),enableFeedback:false,onTap:clicked(()=>jobs(c,s,i)),child:panel([
-              Row(children:[art(icons[i],60),const SizedBox(width:12),Expanded(child:strong(cats[i])),const Icon(FluentIcons.chevron_left_24_regular,color:muted)]),
-              small,
-              Row(children:[
-                Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[sub('المنجز'),title("${v['qty']}")])),
-                Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[sub('المسدّد',green),title("${v['full']}")])),
-                Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[sub('المتبقّي',amber),title("${v['qty']-v['full']-v['unknown']}")])),
-              ]),
-              if(v['qty']>0) LinearProgressIndicator(value:(v['full']/v['qty']).clamp(0.0,1.0).toDouble(),color:teal,backgroundColor:soft,borderRadius:radius(10)),
-              if(v['partial']>0) sub("جزئي ${v['partial']}",amber),
-              if(v['unknown']>0) sub("تحتاج تسعيراً ${v['unknown']}",amber),
-              small,pair(sub('قيمة الأعمال'),strong(s.cash(v['amount']))),
-              pair(sub('المبلغ المتبقي'),Text(s.cash(v['remaining']),style:font(17,FontWeight.w700,teal))),
-            ])));
-        },
-      ),
+List<Widget> categories(BuildContext c, Session s, bool period) => [
+  for (final (i, r) in rows(s.data['categories']).indexed)
+    stageCard(c, s, i, r, recentOnly: period, open: () => jobs(c, s, i)),
+];
+
+Widget stageCard(
+  BuildContext c,
+  Session s,
+  int category,
+  RowData row, {
+  bool recentOnly = false,
+  VoidCallback? open,
+}) {
+  final RowData v = recentOnly ? row['recent'] : row;
+  final detail = open == null;
+  final int qty = v['qty'],
+      paid = v['full'],
+      part = v['partial'],
+      unknown = v['unknown'];
+  final int unpaid = qty - paid - part - unknown;
+  final int amount = v['amount'],
+      allocated = v['allocated'],
+      remaining = v['remaining'];
+  final int recent = row['recent']['qty'];
+  final List<(String, int, Color)> states = [
+    ('مدفوع بالكامل', paid, jade),
+    ('مدفوع جزئياً', part, azure),
+    ('غير مدفوع', unpaid, bronze),
+    ('بانتظار التسعير', unknown, lilac),
   ];
+  Widget status((String, int, Color) v) => Container(
+    decoration: BoxDecoration(
+      color: v.$3.withValues(alpha: .055),
+      borderRadius: radius(12),
+    ),
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+    child: Row(
+      children: [
+        Container(
+          width: 9,
+          height: 9,
+          decoration: BoxDecoration(color: v.$3, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 6),
+        Expanded(child: Text(v.$1, style: font(13, FontWeight.w500, muted))),
+        const SizedBox(width: 4),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 52),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text('${v.$2}', style: font(16, FontWeight.w700, v.$3)),
+          ),
+        ),
+      ],
+    ),
+  );
+  final empty = qty == 0;
+  final title = Row(
+    children: [
+      Container(
+        width: detail ? 72 : 57,
+        height: detail ? 72 : 57,
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(color: mist, borderRadius: radius(17)),
+        child: art(icons[category], detail ? 66 : 51),
+      ),
+      const SizedBox(width: 12),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              cats[category],
+              style: font(detail ? 21 : 17, FontWeight.w700, ocean),
+            ),
+            if (detail)
+              sub('وحدة العد · ${row['unit']}')
+            else if (empty)
+              sub(recentOnly ? 'لا إنجازات في الفترة' : 'لا إنجازات بعد')
+            else
+              sub('$qty ${row['unit']}'),
+          ],
+        ),
+      ),
+      if (!detail)
+        const Icon(FluentIcons.chevron_left_24_regular, size: 18, color: muted),
+    ],
+  );
+  return Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Material(
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: radius(22),
+        side: const BorderSide(color: line),
+      ),
+      child: InkWell(
+        borderRadius: radius(22),
+        enableFeedback: false,
+        onTap: clicked(open),
+        child: Padding(
+          padding: EdgeInsets.all(detail ? 17 : 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              title,
+              if (detail) ...[
+                gap,
+                quantityStrip([
+                  ('السابق', qty - recent, muted),
+                  ('الجديد', recent, teal),
+                  ('الإجمالي', qty, ocean),
+                ]),
+                gap,
+                strong('حالة سداد الوحدات'),
+              ],
+              if (!empty) ...[
+                const SizedBox(height: 12),
+                ClipRRect(
+                  borderRadius: radius(5),
+                  child: SizedBox(
+                    height: 9,
+                    child: Row(
+                      children: [
+                        for (final item in states)
+                          if (item.$2 > 0)
+                            Expanded(
+                              flex: item.$2,
+                              child: ColoredBox(
+                                color: item.$3,
+                                child: const SizedBox.expand(),
+                              ),
+                            ),
+                      ],
+                    ),
+                  ),
+                ),
+                small,
+              ],
+              if (detail) ...[
+                if (empty) small,
+                twoUp(status(states[0]), status(states[1]), minWidth: 270),
+                small,
+                twoUp(status(states[2]), status(states[3]), minWidth: 270),
+                const Divider(height: 22),
+                infoLine(
+                  unknown > 0 ? 'قيمة الأعمال المسعّرة' : 'قيمة الأعمال',
+                  s.cash(amount),
+                  icon: Icons.receipt_long_outlined,
+                  highlight: true,
+                  color: ocean,
+                ),
+                small,
+                twoUp(
+                  metricBox(
+                    'المدفوع',
+                    s.cash(allocated),
+                    green,
+                    icon: Icons.check_circle_outline_rounded,
+                  ),
+                  metricBox(
+                    'المتبقي',
+                    s.cash(remaining),
+                    bronze,
+                    icon: Icons.account_balance_wallet_outlined,
+                  ),
+                  minWidth: 245,
+                ),
+                if (unknown > 0) ...[
+                  small,
+                  sub('المبالغ تخص الأعمال المسعّرة فقط.', lilac),
+                ],
+              ] else if (!empty) ...[
+                Wrap(
+                  spacing: 15,
+                  runSpacing: 4,
+                  children: [
+                    for (final item in states)
+                      if (item.$2 > 0)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                color: item.$3,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                '${item.$1}  ${item.$2}',
+                                style: font(13, FontWeight.w600, item.$3),
+                              ),
+                            ),
+                          ],
+                        ),
+                  ],
+                ),
+                if (amount > 0) ...[
+                  const Divider(height: 22),
+                  twoUp(
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        sub(unknown > 0 ? 'قيمة المسعّر' : 'قيمة الأعمال'),
+                        amountText(s.cash(amount), size: 16, color: ocean),
+                      ],
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        sub('المتبقي'),
+                        amountText(
+                          s.cash(remaining),
+                          size: 16,
+                          color: remaining > 0 ? bronze : green,
+                        ),
+                      ],
+                    ),
+                    minWidth: 232,
+                  ),
+                ],
+              ],
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 void work(BuildContext c, Session s, {RowData? plan}) {
@@ -96,13 +304,13 @@ void work(BuildContext c, Session s, {RowData? plan}) {
 
 void jobs(BuildContext c, Session s, [int? cat]) {
   int status = 0;
-  page(c, cat == null ? 'كل أعمال الموقع' : cats[cat], (x, set) {
+  page(c, 'شغل الموقع', (x, set) {
     final list = rows(s.data['jobs']).where(
       (e) =>
           (cat == null || e['cat'] == cat) &&
           [
             true,
-            e['partial'] == 1,
+            e['allocated'] > 0 && e['remaining'] > 0,
             e['remaining'] == 0 && e['price'] != null,
             e['remaining'] > 0,
             e['pending'] == true,
@@ -111,36 +319,20 @@ void jobs(BuildContext c, Session s, [int? cat]) {
     final v = cat == null ? null : rows(s.data['categories'])[cat!];
     return [
       periods(x, s),
-      button('تسجيل جديد', () => work(x, s)),
-      gap,
+      small,
       choices(
         ['الكل', ...cats],
         (cat ?? -1) + 1,
         (i) => set(() => cat = i == 0 ? null : i - 1),
       ),
-      choices(
-        ['الكل', 'جزئي', 'مدفوع', 'متبقي', 'غير مسعّر'],
-        status,
-        (i) => set(() => status = i),
-      ),
-      if (v != null)
-        panel([
-          section(cats[cat!],image:icons[cat!]),
-          sub(
-            "السابق ${v['qty'] - v['recent']['qty']} • الجديد ${v['recent']['qty']} • الكل ${v['qty']}",
-          ),
-          sub(
-            "مدفوع ${v['full']} • جزئي ${v['partial']} • قيد المراجعة ${v['unknown']}",
-          ),
-          sub(
-            "القيمة ${s.cash(v['amount'])} • الباقي ${s.cash(v['remaining'])}",
-          ),
-        ])
-      else
-        ...categories(x, s, false),
-      if (s.project['planning'] == true) ...[
+      small,
+      if (v != null) stageCard(x, s, cat!, v) else ...categories(x, s, false),
+      if (s.project['planning'] == true &&
+          rows(s.data['plans']).any((e) => cat == null || e['cat'] == cat)) ...[
         section('عمل مخطّط'),
-        for (final e in rows(s.data['plans']))
+        for (final e in rows(
+          s.data['plans'],
+        ).where((e) => cat == null || e['cat'] == cat))
           tile(
             '${cats[e['cat']]} • باقي ${e['left']}',
             () => work(x, s, plan: e),
@@ -148,9 +340,18 @@ void jobs(BuildContext c, Session s, [int? cat]) {
             image: icons[e['cat']],
           ),
       ],
-      section('الإنجازات لغاية ${s.to}'),
-      if (list.isEmpty) empty('لا إنجازات بعد'),
-      for (final e in list) Padding(padding:const EdgeInsets.only(bottom:8),child:panel([movement(x,s,e,tap:()=>inspect(x,s,e))])),
+      button('تسجيل جديد', () => work(x, s)),
+      gap,
+      section('الإنجازات لغاية ${isolate(dateDisplay(s.to))}'),
+      choices(
+        ['الكل', 'جزئي', 'مدفوع', 'متبقي', 'غير مسعّر'],
+        status,
+        (i) => set(() => status = i),
+      ),
+      small,
+      if (list.isEmpty)
+        empty(status == 0 ? 'لا إنجازات بعد' : 'لا توجد إنجازات مطابقة'),
+      for (final e in list) movement(x, s, e, tap: () => inspect(x, s, e)),
     ];
   }, session: s);
 }

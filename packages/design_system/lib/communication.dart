@@ -83,7 +83,7 @@ class _CommunicationState extends State<_Communication> {
     finally{if(mounted)setState(()=>busy=false);}
   }
   Widget avatar(RowData e)=>e['manager']==true
-      ? Container(width:43,height:43,decoration:BoxDecoration(color:const Color(0xffdce8e6),borderRadius:radius(14)),child:art('engineer_8',41))
+      ? Container(width:43,height:43,decoration:BoxDecoration(color:const Color(0xffdce8e6),borderRadius:radius(14)),child:art('role_manager',41))
       : workerAvatar(e,43);
   Widget bubble(RowData e){
     final mine=e['mine']==true;

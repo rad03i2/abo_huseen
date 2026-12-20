@@ -41,6 +41,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 internal object SijilRuntime {
+    fun statusIcon(c:Context):Int = c.resources.getIdentifier("sijil_notification","drawable",c.packageName).takeIf { it != 0 } ?: android.R.drawable.ic_dialog_info
     const val jobId = 8001
     private const val channel = "sijil_updates_v2"
     private const val alias = "sijil_session_v2"
@@ -167,7 +168,7 @@ internal object SijilRuntime {
         val launch=c.packageManager.getLaunchIntentForPackage(c.packageName)?:return
         val pending=PendingIntent.getActivity(c,0,launch,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val b=if(Build.VERSION.SDK_INT>=26)Notification.Builder(c,channel)else Notification.Builder(c)
-        b.setSmallIcon(c.applicationInfo.icon).setContentTitle(title).setContentText(body).setStyle(Notification.BigTextStyle().bigText(body))
+        b.setSmallIcon(statusIcon(c)).setContentTitle(title).setContentText(body).setStyle(Notification.BigTextStyle().bigText(body))
             .setContentIntent(pending).setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE).setPriority(Notification.PRIORITY_HIGH)
         if(Build.VERSION.SDK_INT<26) b.setSound(Uri.parse("android.resource://${c.packageName}/"+c.resources.getIdentifier("notification","raw",c.packageName)))
         c.getSystemService(NotificationManager::class.java).notify(id,b.build())
@@ -255,8 +256,8 @@ class SijilLiveSync:Service(){
         if(Build.VERSION.SDK_INT>=26)nm.createNotificationChannel(NotificationChannel(syncChannel,"متابعة تحديثات سجل",NotificationManager.IMPORTANCE_LOW))
         val stop=PendingIntent.getService(this,1,Intent(this,SijilLiveSync::class.java).setAction("stop"),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val b=if(Build.VERSION.SDK_INT>=26)Notification.Builder(this,syncChannel)else Notification.Builder(this)
-        b.setSmallIcon(applicationInfo.icon).setContentTitle("متابعة تحديثات حسابك").setContentText("سجل يتابع التغييرات عبر الإنترنت")
-            .setOngoing(true).setVisibility(Notification.VISIBILITY_PRIVATE).addAction(Notification.Action.Builder(applicationInfo.icon,"إيقاف",stop).build())
+        b.setSmallIcon(SijilRuntime.statusIcon(this)).setContentTitle("متابعة تحديثات حسابك").setContentText("سجل يتابع التغييرات عبر الإنترنت")
+            .setOngoing(true).setVisibility(Notification.VISIBILITY_PRIVATE).addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"إيقاف",stop).build())
         try { startForeground(8002,b.build());SijilRuntime.liveStarted() }
         catch(_:Exception){SijilRuntime.liveEnded();stopSelf();return START_NOT_STICKY}
         if(!started){

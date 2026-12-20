@@ -36,8 +36,17 @@ Widget payroll(Session s) {
   return panel([
     section('حساب العمال', image: 'money_bag'),
     sub('لغاية ${s.to}'),
-    pair(sub('لهم'), strong(s.cash(due))),
-    pair(sub('عليهم'), strong(s.cash(debt))),
+    small,
+    twoUp(
+      metricBox('لهم', s.cash(due), green, icon: Icons.payments_outlined),
+      metricBox(
+        'عليهم',
+        s.cash(debt),
+        bronze,
+        icon: Icons.account_balance_wallet_outlined,
+      ),
+      minWidth: 245,
+    ),
   ]);
 }
 
@@ -114,8 +123,11 @@ void report(BuildContext c, Session s, [String? worker]) {
                   : 'التالي',
               () async {
                 final d = month(i == 0 ? s.today : s.from, i);
-                try { await s.refresh(start: d, end: shift(month(d, 1), -1)); }
-                catch (_) { if (x.mounted) message(x,'تعذر تحديث الفترة، حاول مجدداً'); }
+                try {
+                  await s.refresh(start: d, end: shift(month(d, 1), -1));
+                } catch (_) {
+                  if (x.mounted) message(x, 'تعذر تحديث الفترة، حاول مجدداً');
+                }
               },
             ),
         ],
@@ -323,7 +335,11 @@ void payment(
   edit(
     c,
     s,
-    back ? 'استرجعت من عامل' : advance ? 'سلفة لعامل' : 'دفعت لعامل',
+    back
+        ? 'استرجعت من عامل'
+        : advance
+        ? 'سلفة لعامل'
+        : 'دفعت لعامل',
     back ? 'recordWorkerReturn' : 'postWorkerPayment',
     (f) => [
       if (request == null)

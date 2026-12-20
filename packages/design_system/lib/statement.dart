@@ -42,7 +42,10 @@ Future<void> pdf(
     final bytes = base64Decode(r['pdf']);
     if (!c.mounted) return;
     int index = 0;
-    Future<dynamic> preview = native.invokeMethod('page', {'data': bytes, 'index': index});
+    Future<dynamic> preview = native.invokeMethod('page', {
+      'data': bytes,
+      'index': index,
+    });
     page(
       c,
       'معاينة الكشف',
@@ -58,10 +61,29 @@ Future<void> pdf(
                 Image.memory(x.data['image']),
                 Wrap(
                   children: [
-                    if (index > 0) link('السابق', () => set(() {index--;preview=native.invokeMethod('page', {'data':bytes,'index':index});})),
+                    if (index > 0)
+                      link(
+                        'السابق',
+                        () => set(() {
+                          index--;
+                          preview = native.invokeMethod('page', {
+                            'data': bytes,
+                            'index': index,
+                          });
+                        }),
+                      ),
                     sub('${index + 1} / ${x.data['count']}'),
                     if (index + 1 < x.data['count'])
-                      link('التالي', () => set(() {index++;preview=native.invokeMethod('page', {'data':bytes,'index':index});})),
+                      link(
+                        'التالي',
+                        () => set(() {
+                          index++;
+                          preview = native.invokeMethod('page', {
+                            'data': bytes,
+                            'index': index,
+                          });
+                        }),
+                      ),
                   ],
                 ),
                 button('مشاركة الكشف', () async {
@@ -84,7 +106,10 @@ Future<void> pdf(
 }
 
 String entryName(RowData e, {bool personal = false}) => switch (e['kind']) {
-  'attendance' => e['state'].toString().startsWith('إجازة') ? 'يومية سابقة' : e['state'],
+  'attendance' =>
+    e['state'].toString().startsWith('إجازة') ? 'يومية سابقة' : e['state'],
+  'payment' when e['type'] == 'سلفة' =>
+    personal ? 'استلمت سلفة' : 'سلفة للعامل',
   'payment' when personal => 'استلمت من المدير',
   'return' when personal => 'أعدت للمدير',
   'work' || 'plan' => '${labels[e['kind']]} • ${cats[e['cat']]} × ${e['qty']}',
@@ -97,52 +122,7 @@ Widget movement(
   VoidCallback? tap,
   bool showName = false,
   bool showDate = true,
-}) {
-  final w = find(s.workers, e['worker']);
-  final name = entryName(e, personal: !s.manager);
-  final int amount = e['value'] ?? e['amount'];
-  return InkWell(
-    enableFeedback: false,
-    onTap: clicked(tap ?? () => details(c, s, e)),
-    child: Container(
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: line)),
-      ),
-      child: pair(
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              "${showName && w != null ? w['name'] + ' • ' : ''}$name",
-              style: font(15, FontWeight.w600),
-            ),
-            if(showDate) sub(dailyDate(e['date'])),
-            if (e['kind'] == 'attendance' && e['minutes'] > 0)
-              sub(
-                '${clock(e['minutes'])} عادي • ${clock(e['overtime'])} إضافي',
-              ),
-          ],
-        ),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Text(
-              e['pending'] == true ? 'غير مكتمل' : s.cash(amount.abs()),
-              style: font(
-                15,
-                FontWeight.w600,
-                e['kind'] == 'receipt' ? green : ink,
-              ),
-            ),
-            if (e['balance'] != null)
-              sub('الرصيد ${s.cash(e['balance'], unit: false)}'),
-          ],
-        ),
-      ),
-    ),
-  );
-}
+}) => entryCard(c, s, e, tap: tap, showName: showName, showDate: showDate);
 
 void details(
   BuildContext c,
@@ -155,44 +135,90 @@ void details(
     'تفاصيل الحركة',
     (x, _) => [
       panel([
-        section(entryName(e, personal: !s.manager), image: (e['kind']=='work'||e['kind']=='plan') && e['cat'] is int && e['cat']>=0 && e['cat']<icons.length ? icons[e['cat']] : 'receipt'),
-        sub("تاريخ الحركة • ${isolate(e['date'])}"),
-        strong(
-          e['pending'] == true
-              ? 'بانتظار التسعير'
-              : s.cash(e['value'] ?? e['amount']),
+        Row(
+          children: [
+            if (e['kind'] == 'work' || e['kind'] == 'plan')
+              art(icons[e['cat']], 58)
+            else if (e['kind'] == 'attendance')
+              art('spiral_calendar', 48)
+            else
+              art('receipt', 48),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  strong(entryName(e, personal: !s.manager)),
+                  sub(dailyDate(e['date'])),
+                ],
+              ),
+            ),
+          ],
         ),
-        if (e['terms'] != null) ...[
-          sub('اليومية • ${s.cash(e['terms']['day'])}'),
-          sub(
-            "العادي ${clock(e['minutes'])} من ${clock(e['terms']['standard'])} • ${s.cash(e['regular'])}",
+        gap,
+        softBox([
+          sub(e['kind'] == 'attendance' ? 'أجر اليومية' : 'قيمة الحركة', teal),
+          amountText(
+            e['pending'] == true
+                ? 'بانتظار التسعير'
+                : s.cash(e['value'] ?? e['amount']),
+            size: 24,
+            color: ocean,
           ),
-          if (e['overtime'] > 0)
-            sub(
-              e['terms']['factor'] == true
-                  ? 'معامل الإضافي • ${e['terms']['extra']}٪'
-                  : 'سعر الساعة • ${s.cash(e['terms']['extra'])}',
-            ),
-          sub("الإضافي ${clock(e['overtime'])} • ${s.cash(e['extra'])}"),
-          for (final seg in rows(e['segments']))
-            sub(
-              "${seg['location']} • ${clock(seg['start'])} – ${clock(seg['end'])} • استراحة ${seg['pause']} د",
-            ),
-          if (e['replaces'] != null) badge('تم تصحيح هذه اليومية'),
+        ]),
+        if (e['price'] != null)
+          infoLine('سعر الوحدة', s.cash(e['price']), icon: Icons.sell_outlined),
+        if (e['allocated'] != null && e['pending'] != true) ...[
+          infoLine(
+            'المدفوع',
+            s.cash(e['allocated']),
+            icon: Icons.check_circle_outline_rounded,
+            color: green,
+          ),
+          infoLine(
+            'المتبقي',
+            s.cash(e['remaining']),
+            icon: Icons.account_balance_wallet_outlined,
+            color: bronze,
+            highlight: true,
+          ),
         ],
-        if (e['price'] != null) sub('سعر الوحدة • ${s.cash(e['price'])}'),
-        for (final k in [
-          'type',
-          'method',
-          'reference',
-          'note',
-          'reason',
-          if (s.manager) 'internal',
-        ])
-          if (e[k]?.isNotEmpty == true) sub(e[k]),
-        const Divider(),
-        sub('سند ${e['version']} • سُجّل ${isolate(stamp(e['created']))}'),
-        if (s.manager) sub(isolate(e['actor'])),
+        if (e['balance'] != null)
+          infoLine(
+            'الرصيد بعد الحركة',
+            s.cash(e['balance']),
+            icon: Icons.account_balance_wallet_outlined,
+          ),
+      ], main: true),
+      if (e['terms'] != null) ...[gap, shiftBreakdown(s, e)],
+      gap,
+      panel([
+        for (final item in {
+          'type': 'النوع',
+          'method': 'طريقة الدفع',
+          'reference': 'المرجع',
+          'note': 'ملاحظة',
+          'reason': 'السبب',
+          if (s.manager) 'internal': 'ملاحظة داخلية',
+        }.entries)
+          if (e[item.key]?.isNotEmpty == true)
+            infoLine(item.value, e[item.key].toString()),
+        infoLine(
+          'رقم السند',
+          '${e['version']}',
+          icon: Icons.receipt_long_outlined,
+        ),
+        infoLine(
+          'وقت التسجيل',
+          isolate(stamp(e['created'])),
+          icon: Icons.access_time_rounded,
+        ),
+        if (s.manager && e['actor'] != null)
+          infoLine(
+            'سجّلها',
+            isolate(e['actor']),
+            icon: Icons.person_outline_rounded,
+          ),
       ]),
       gap,
       ...extras,
@@ -214,32 +240,65 @@ List<Widget> statement(
   );
   return [
     panel([
-      strong('خلال الفترة'),
-      sub('${isolate(s.from)} – ${isolate(s.to)}'),
-      const Divider(),
-      for (final field
-          in (contractor
-                  ? {
-                      'opening': 'الرصيد السابق',
-                      'work': 'قيمة الشغل',
-                      'cash': 'صافي الواصل',
-                      if (t['other'] != 0) 'other': 'تسويات وافتتاح وعكس',
-                      'balance': 'رصيد النهاية',
-                    }
-                  : {
-                      'opening': 'الرصيد السابق',
-                      'regular': 'الدوام العادي',
-                      'extra': 'الإضافي',
-                      if (t['leave'] != 0) 'leave': 'مبالغ سابقة',
-                      'received': 'المستلم',
-                      'returned': 'المُعاد',
-                      if (t['other'] != 0) 'other': 'تسويات وافتتاح وعكس',
-                      'balance': 'رصيد النهاية',
-                    })
-              .entries)
-        pair(
-          sub(field.value),
-          Text(s.cash(t[field.key]), style: font(16, FontWeight.w600)),
+      Row(
+        children: [
+          symbolTile(Icons.date_range_rounded, teal),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                strong('ملخص الحساب'),
+                sub(
+                  '${isolate(dateDisplay(s.from))} – ${isolate(dateDisplay(s.to))}',
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+      gap,
+      softBox([
+        sub('رصيد نهاية الفترة', teal),
+        amountText(s.cash(t['balance']), size: 25, color: ocean),
+      ]),
+      gap,
+      twoUp(
+        metricBox(
+          contractor ? 'قيمة الشغل' : 'الأجور',
+          s.cash(t[contractor ? 'work' : 'earned']),
+          green,
+          icon: Icons.trending_up_rounded,
+        ),
+        metricBox(
+          contractor ? 'صافي الواصل' : 'المستلم',
+          s.cash(t[contractor ? 'cash' : 'received']),
+          azure,
+          icon: Icons.payments_outlined,
+        ),
+        minWidth: 240,
+      ),
+      const Divider(height: 25),
+      infoLine(
+        'الرصيد السابق',
+        s.cash(t['opening']),
+        icon: Icons.history_rounded,
+      ),
+      if (!contractor) ...[
+        infoLine(
+          'الدوام العادي',
+          s.cash(t['regular']),
+          icon: Icons.access_time_rounded,
+        ),
+        infoLine('الإضافي', s.cash(t['extra']), icon: Icons.more_time_rounded),
+        if (t['leave'] != 0) infoLine('مبالغ سابقة', s.cash(t['leave'])),
+        infoLine('المُعاد', s.cash(t['returned']), icon: Icons.undo_rounded),
+      ],
+      if (t['other'] != 0)
+        infoLine(
+          'تسويات وافتتاح وعكس',
+          s.cash(t['other']),
+          icon: Icons.tune_rounded,
         ),
       if (t['unmatched'] == true)
         sub('الرصيد مؤكد وتفاصيل الافتتاح قيد المطابقة', amber),
@@ -268,7 +327,7 @@ List<Widget> statement(
           () => choosePdf(c, s, worker: t['id'], closure: v['id']),
           detail: v['old'] ? 'سابقة' : 'معتمدة',
         ),
-    strong('سجل الحركات'),
+    section('سجل الحركات'),
     if (list.isEmpty) empty('لا حركات في هذه الفترة'),
     for (final e in list)
       movement(c, s, e, tap: tap == null ? null : () => tap(e)),

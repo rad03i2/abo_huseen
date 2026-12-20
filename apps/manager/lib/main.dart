@@ -98,18 +98,16 @@ List<Widget> home(BuildContext c, Session s, VoidCallback finance) {
       image: 'building_construction',
       action: link('تسجيل شغل', () => work(c, s)),
     ),
-    panel([
-      sub("خلال ${isolate(s.from)} – ${isolate(s.to)}"),
-      ...categories(c, s, true),
-      button('كل أعمال الموقع', () => jobs(c, s), outline: true),
-    ]),
+    ...categories(c, s, true),
+    button('كل أعمال الموقع', () => jobs(c, s), outline: true),
     gap,
     panel([
       section('دوام اليوم', image: 'alarm_clock'),
-      Text(
-        'حضور ${all.length - missing - absent}   •   غياب $absent',
-      ),
-      sub('غير مسجل $missing'),
+      quantityStrip([
+        ('حضور', all.length - missing - absent, teal),
+        ('غياب', absent, red),
+        ('غير مسجّل', missing, bronze),
+      ]),
       gap,
       button(
         all.isEmpty ? 'أضف أول عامل' : 'أكمل اليوميات',
@@ -119,7 +117,17 @@ List<Widget> home(BuildContext c, Session s, VoidCallback finance) {
     ]),
     gap,
     payroll(s),
-    panel([section('حساب الشهر',image:'clipboard'),button('عرض حساب الشهر',() async {try {await s.refresh(start:month(s.today),end:s.today);if(c.mounted)report(c,s);} catch (_) {if(c.mounted)message(c,'تعذر عرض حساب الشهر، حاول مجدداً');}},outline:true)]),
+    panel([
+      section('حساب الشهر', image: 'clipboard'),
+      button('عرض حساب الشهر', () async {
+        try {
+          await s.refresh(start: month(s.today), end: s.today);
+          if (c.mounted) report(c, s);
+        } catch (_) {
+          if (c.mounted) message(c, 'تعذر عرض حساب الشهر، حاول مجدداً');
+        }
+      }, outline: true),
+    ]),
     section('آخر الحركات', action: link('عرض الكل', finance)),
     for (final e in rows(s.data['recent']).take(5))
       movement(c, s, e, showName: true, tap: () => inspect(c, s, e)),

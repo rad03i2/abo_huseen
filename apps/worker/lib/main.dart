@@ -19,7 +19,7 @@ class _WorkerHome extends State<WorkerHome> {
   RowData get homeWorker => rows(s.homeData['workers']).firstOrNull ?? w;
   int tab = 0, filter = 0, cashTab = 3;
   bool monthly = false;
-  bool enabled(String k) => k!='leave' && s.project['options'].contains(k);
+  bool enabled(String k) => k != 'leave' && s.project['options'].contains(k);
   void go(int i) {
     setState(() => tab = i);
     if (i == 1) range(s.today);
@@ -28,10 +28,16 @@ class _WorkerHome extends State<WorkerHome> {
 
   void range(String d) {
     final start = monthly ? month(d) : saturday(d);
-    unawaited(s.refresh(
-      start: start,
-      end: monthly ? shift(month(start, 1), -1) : shift(start, 6),
-    ).catchError((_) { if (mounted) message(context,'تعذر تحديث اليومية، حاول مجدداً'); }));
+    unawaited(
+      s
+          .refresh(
+            start: start,
+            end: monthly ? shift(month(start, 1), -1) : shift(start, 6),
+          )
+          .catchError((_) {
+            if (mounted) message(context, 'تعذر تحديث اليومية، حاول مجدداً');
+          }),
+    );
   }
 
   void openDay(BuildContext c, RowData e) => details(
@@ -73,10 +79,7 @@ class _WorkerHome extends State<WorkerHome> {
       context,
       s,
       'طلب ${types[type]}',
-      {
-        'advance': 'requestAdvance',
-        'correction': 'requestCorrection',
-      }[type]!,
+      {'advance': 'requestAdvance', 'correction': 'requestCorrection'}[type]!,
       (f) => [
         if (type == 'advance') f.input('amount', 'مبلغ السلفة', money: true),
         if (e != null) strong("${entryName(e, personal: true)} • ${e['date']}"),
@@ -99,10 +102,7 @@ class _WorkerHome extends State<WorkerHome> {
       if (enabled(t.key))
         (
           'طلب ${t.value}',
-          {
-            'advance': 'money_bag',
-            'correction': 'receipt',
-          }[t.key]!,
+          {'advance': 'money_bag', 'correction': 'receipt'}[t.key]!,
           'للمراجعة من المدير',
           () => request(t.key),
         ),
@@ -111,7 +111,7 @@ class _WorkerHome extends State<WorkerHome> {
   Widget build(BuildContext c) {
     if (s.workers.isEmpty)
       return Scaffold(body: SafeArea(child: button('تسجيل الخروج', s.logout)));
-    final h=homeWorker;
+    final h = homeWorker;
     final int b = h['totalBalance'] ?? h['balance'];
     final d = h['day'];
     return shell(c, s, tab, go, quick, switch (tab) {
@@ -130,31 +130,35 @@ class _WorkerHome extends State<WorkerHome> {
           b,
           [
             ('أجر اليوم', d?['amount'] ?? 0),
-            ('دفعات اليوم', h['todayPayments'] ?? rows(h['history']).where((e)=>e['date']==s.today&&e['kind']=='payment').fold<int>(0,(a,e)=>a-(e['amount'] as int))),
+            (
+              'دفعات اليوم',
+              h['todayPayments'] ??
+                  rows(h['history'])
+                      .where(
+                        (e) => e['date'] == s.today && e['kind'] == 'payment',
+                      )
+                      .fold<int>(0, (a, e) => a - (e['amount'] as int)),
+            ),
           ],
           'تفاصيل حسابي',
           () => go(3),
-          total:true,avatar:workerAvatar(h,48),
+          total: true,
+          avatar: workerAvatar(h, 48),
           hint: h['pending'] > 0 ? 'الأجر غير مكتمل • بانتظار التسعير' : null,
         ),
         gap,
-        panel([
-          section('دوامي اليوم', image: 'alarm_clock'),
-          if (d == null) ...[
+        section('دوامي اليوم', image: 'alarm_clock'),
+        if (d == null)
+          softBox([
             strong('بعد ما تسجّلت يوميتك'),
             sub('تظهر هنا بعد تسجيل المدير لها.'),
-          ] else ...[
-            strong(dayState(d['state'])),
-            if (d['minutes'] > 0)
-              sub(
-                "عادي ${clock(d['minutes'])} • إضافي ${clock(d['overtime'])}",
-              ),
-            strong(d['pending'] ? 'غير مسعّر' : s.cash(d['amount'])),
-            link('تفاصيل اليوم', today),
-          ],
-        ]),
+          ], color: Colors.white)
+        else
+          movement(c, s, d, tap: today, showDate: true),
         section('آخر الحركات', action: link('السجل الكامل', () => go(3))),
-        for (final e in rows(h['history']).take(3))
+        for (final e in rows(
+          h['history'],
+        ).where((r) => d == null || r['id'] != d['id']).take(3))
           movement(c, s, e, tap: () => openDay(c, e)),
       ],
       1 => calendar(c),
@@ -171,10 +175,13 @@ class _WorkerHome extends State<WorkerHome> {
       ],
       _ => [
         title('المزيد'),
-        panel([workerIdentity(w),small,sub(s.project['name'])]),
+        panel([workerIdentity(w), small, sub(s.project['name'])]),
         section('طلباتي', image: 'clipboard'),
-        if (rows(s.data['requests']).where((r)=>r['type']!='leave').isEmpty) sub('لا توجد طلبات'),
-        for (final r in rows(s.data['requests']).where((r)=>r['type']!='leave')) ...[
+        if (rows(s.data['requests']).where((r) => r['type'] != 'leave').isEmpty)
+          sub('لا توجد طلبات'),
+        for (final r in rows(
+          s.data['requests'],
+        ).where((r) => r['type'] != 'leave')) ...[
           panel([
             strong("طلب ${types[r['type']]} • ${r['date']}"),
             sub(r['status'], teal),
@@ -195,15 +202,30 @@ class _WorkerHome extends State<WorkerHome> {
           ]),
           small,
         ],
-        if(!demo) panel([
-          section('الإشعارات',image:'alarm_clock'),
-          sub('شغّل المتابعة بالخلفية حتى يصلك تحديث حسابك عند توفر الإنترنت. قد يوقف Android المتابعة حسب البطارية.'),
-          button('تشغيل متابعة الإشعارات',() async {
-            try {await runtime.invokeMethod<void>('enableLiveSync');if(c.mounted)message(c,'تم طلب تشغيل المتابعة • راجع إشعار النظام');}
-            catch(_){if(c.mounted)message(c,'راجع إذن الإشعارات وحاول مجدداً');}
-          }),
-          link('إيقاف المتابعة المستمرة',() async {try{await runtime.invokeMethod<void>('stopLiveSync');if(c.mounted)message(c,'تم إيقاف المتابعة المستمرة');}catch(_){if(c.mounted)message(c,'تعذر إيقاف المتابعة، حاول مجدداً');}}),
-        ]),
+        if (!demo)
+          panel([
+            section('الإشعارات', image: 'alarm_clock'),
+            sub(
+              'شغّل المتابعة بالخلفية حتى يصلك تحديث حسابك عند توفر الإنترنت. قد يوقف Android المتابعة حسب البطارية.',
+            ),
+            button('تشغيل متابعة الإشعارات', () async {
+              try {
+                await runtime.invokeMethod<void>('enableLiveSync');
+                if (c.mounted)
+                  message(c, 'تم طلب تشغيل المتابعة • راجع إشعار النظام');
+              } catch (_) {
+                if (c.mounted) message(c, 'راجع إذن الإشعارات وحاول مجدداً');
+              }
+            }),
+            link('إيقاف المتابعة المستمرة', () async {
+              try {
+                await runtime.invokeMethod<void>('stopLiveSync');
+                if (c.mounted) message(c, 'تم إيقاف المتابعة المستمرة');
+              } catch (_) {
+                if (c.mounted) message(c, 'تعذر إيقاف المتابعة، حاول مجدداً');
+              }
+            }),
+          ]),
         ...account(c, s),
       ],
     });
@@ -226,7 +248,8 @@ class _WorkerHome extends State<WorkerHome> {
         filter,
         (i) => setState(() => filter = i),
       ),
-      sub("الحضور ${w['present']} • مكافئ الأيام ${w['equivalent']}"),
+      small,
+      daySummary(w),
       gap,
       for (final day in between(s.from, s.to))
         Builder(
@@ -240,15 +263,29 @@ class _WorkerHome extends State<WorkerHome> {
               e == null,
             ][filter])
               return const SizedBox.shrink();
+            if (e != null) return movement(c, s, e, tap: () => openDay(c, e));
             return Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: panel([
-                strong(dailyDate(day)),
-                if (e != null)
-                  movement(c, s, e, tap: () => openDay(c, e), showDate:false)
-                else
-                  sub('غير مسجّل'),
-              ]),
+              padding: const EdgeInsets.only(bottom: 9),
+              child: softBox([
+                Row(
+                  children: [
+                    symbolTile(Icons.event_note_outlined, muted),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            dailyDate(day),
+                            style: font(14, FontWeight.w500),
+                          ),
+                          sub('غير مسجّل'),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ], color: Colors.white),
             );
           },
         ),

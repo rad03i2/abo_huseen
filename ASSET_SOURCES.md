@@ -36,3 +36,7 @@
 - `engineer_1.png` through `engineer_8.png`: original AI-assisted 3D portraits produced for Sijil, with distinct hardhat/vest palettes, faces and stable code-based assignment. No real person's portrait or third-party icon was copied.
 - `rebar_footing.png`, `rebar_column.png`, `rebar_slab.png`: original AI-assisted isometric illustrations of steel reinforcement, used for footing, both column levels and both suspended slab levels. These are symbolic UI art, not construction details or engineered drawings. Visual reference for terminology: [Islamic University, Najaf, structural quantity lecture](https://iunajaf.edu.iq/Gradual/Publicationoflectures/uploadsPdf/Lecture%207.pdf%20-%202023.05.02%20-%2008.39.57pm.pdf), and [Structural Design I lecture notes](https://www.nist.org.in/img/CEN/4TH-SEMESTER/TH-1-STRUCTURAL-DESIGN-I.pdf).
 - Existing Fluent Emoji icons and original Taha WAV sounds remain as-is.
+
+## Android role portraits, Sijil 1.3.0
+
+Original 3D role illustrations generated for this project with OpenAI ImageGen on 20 December 2026, using the project's existing engineer portraits as style references. The white hard hat, glasses and navy jacket identify the manager. The yellow hard hat and orange high-visibility vest identify the worker. The transparent portraits are packaged as role_manager.png and role_worker.png, as adaptive Android launcher foregrounds and in legacy launcher densities. The monochrome status bell is a separate Android vector drawable.

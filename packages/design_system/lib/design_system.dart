@@ -12,11 +12,12 @@ export 'package:data/data.dart';
 export 'package:domain/domain.dart';
 part 'forms.dart';
 part 'statement.dart';
+part 'ledger_cards.dart';
 part 'login.dart';
 part 'updates.dart';
 part 'communication.dart';
 
-const bg = Color(0xfffafafb),
+const bg = Color(0xfff4f7f8),
     ink = Color(0xff151619),
     muted = Color(0xff555c65),
     line = Color(0xffe8eaed),
@@ -121,13 +122,17 @@ Widget panel(List<Widget> contents, {bool main = false}) => Container(
     children: contents,
   ),
 );
+
 /// Sound is emitted after a control accepts an activation, never on pointer
 /// down, scroll, background taps, or Android's Back/Home/navigation gestures.
-void playClick() => unawaited(
-  runtime.invokeMethod<void>('sound', 'touch').catchError((_) {}),
-);
-VoidCallback? clicked(VoidCallback? run) =>
-    run == null ? null : () { playClick(); run(); };
+void playClick() =>
+    unawaited(runtime.invokeMethod<void>('sound', 'touch').catchError((_) {}));
+VoidCallback? clicked(VoidCallback? run) => run == null
+    ? null
+    : () {
+        playClick();
+        run();
+      };
 
 Widget button(String name, VoidCallback? run, {bool outline = false}) => outline
     ? OutlinedButton(
@@ -186,22 +191,39 @@ Widget empty(String s) => Padding(
 Widget choices(List<String> names, int current, ValueChanged<int> change) =>
     SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      child: Row(children: [
-        for (int i=0;i<names.length;i++) Padding(
-          padding: const EdgeInsetsDirectional.only(end: 6, bottom: 4, top: 4),
-          child: ChoiceChip(
-            label: Text(names[i]),
-            selected: current == i,
-            showCheckmark: false,
-            selectedColor: const Color(0xffe6f4f2),
-            backgroundColor: Colors.white,
-            labelStyle: font(14, current == i ? FontWeight.w700 : FontWeight.w500, current == i ? teal : muted),
-            side: BorderSide(color: current == i ? teal : line, width: current == i ? 2 : 1),
-            shape: RoundedRectangleBorder(borderRadius: radius(14)),
-            onSelected: (_) { playClick(); change(i); },
-          ),
-        ),
-      ]),
+      child: Row(
+        children: [
+          for (int i = 0; i < names.length; i++)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(
+                end: 6,
+                bottom: 4,
+                top: 4,
+              ),
+              child: ChoiceChip(
+                label: Text(names[i]),
+                selected: current == i,
+                showCheckmark: false,
+                selectedColor: const Color(0xffe6f4f2),
+                backgroundColor: Colors.white,
+                labelStyle: font(
+                  14,
+                  current == i ? FontWeight.w700 : FontWeight.w500,
+                  current == i ? teal : muted,
+                ),
+                side: BorderSide(
+                  color: current == i ? teal : line,
+                  width: current == i ? 2 : 1,
+                ),
+                shape: RoundedRectangleBorder(borderRadius: radius(14)),
+                onSelected: (_) {
+                  playClick();
+                  change(i);
+                },
+              ),
+            ),
+        ],
+      ),
     );
 
 // The unique sequential worker code is returned to both apps. Use it for
@@ -209,10 +231,16 @@ Widget choices(List<String> names, int current, ValueChanged<int> change) =>
 // A hashed ID fallback supports historical records that have no code.
 int workerPortraitNumber(RowData w) {
   final code = (w['code'] ?? '').toString();
-  final numeric = int.tryParse(RegExp(r'[0-9]+$').firstMatch(code)?.group(0) ?? '');
+  final numeric = int.tryParse(
+    RegExp(r'[0-9]+$').firstMatch(code)?.group(0) ?? '',
+  );
   if (numeric != null) return numeric;
-  return (w['id'] ?? w['name'] ?? '').toString().codeUnits.fold<int>(0, (a,b)=>(a*31+b)&0x7fffffff);
+  return (w['id'] ?? w['name'] ?? '').toString().codeUnits.fold<int>(
+    0,
+    (a, b) => (a * 31 + b) & 0x7fffffff,
+  );
 }
+
 int workerPortraitIndex(RowData w) => workerPortraitNumber(w) % 8;
 Widget workerAvatar(RowData w, [double size = 52]) {
   final number = workerPortraitNumber(w);
@@ -220,20 +248,70 @@ Widget workerAvatar(RowData w, [double size = 52]) {
   // Separate rotations of the background keep subsequent sets distinguishable.
   final hue = (number * 137.508) % 360;
   final background = HSLColor.fromAHSL(1, hue, .43, .92).toColor();
-  return Container(width:size,height:size,
-    decoration:BoxDecoration(color:background,borderRadius:radius(size*.31),border:Border.all(color:line)),
-    alignment:Alignment.center,
-    child:art('engineer_${index+1}', size*.96));
+  return Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      color: background,
+      borderRadius: radius(size * .31),
+      border: Border.all(color: line),
+    ),
+    alignment: Alignment.center,
+    child: art('engineer_${index + 1}', size * .96),
+  );
 }
-Widget actionCard(String label, String image, VoidCallback run, {Color color = teal}) => Expanded(
-  child: Padding(padding: const EdgeInsets.all(3), child: Material(color: color.withValues(alpha:.07),borderRadius:radius(16),
-    child: InkWell(borderRadius:radius(16),enableFeedback:false,onTap:clicked(run),child: Padding(padding: const EdgeInsets.symmetric(vertical:14,horizontal:3),
-      child: Column(children:[art(image,28),small,Text(label,textAlign:TextAlign.center,style:font(13,FontWeight.w600,color))]))))));
-Widget workerIdentity(RowData w, {Widget? trailing}) => Row(children: [
-  workerAvatar(w,64), const SizedBox(width:12), Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-    strong(w['name']), if(w['specialty']?.isNotEmpty==true) sub(w['specialty']),
-  ])), if(trailing!=null) trailing,
-]);
+
+Widget actionCard(
+  String label,
+  String image,
+  VoidCallback run, {
+  Color color = teal,
+}) => Expanded(
+  child: Padding(
+    padding: const EdgeInsets.all(3),
+    child: Material(
+      color: color.withValues(alpha: .07),
+      borderRadius: radius(16),
+      child: InkWell(
+        borderRadius: radius(16),
+        enableFeedback: false,
+        onTap: clicked(run),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 3),
+          child: Column(
+            children: [
+              art(image, 28),
+              small,
+              Text(
+                label,
+                textAlign: TextAlign.center,
+                style: font(13, FontWeight.w600, color),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  ),
+);
+Widget workerIdentity(RowData w, {Widget? trailing}) => Row(
+  children: [
+    workerAvatar(w, 64),
+    const SizedBox(width: 12),
+    Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          strong(w['name']),
+          if ((w['specialty'] ?? w['profile']?['specialty'])?.isNotEmpty ==
+              true)
+            sub(w['specialty'] ?? w['profile']['specialty']),
+        ],
+      ),
+    ),
+    if (trailing != null) trailing,
+  ],
+);
 ThemeData theme() {
   final shape = OutlineInputBorder(
     borderRadius: radius(15),
@@ -276,7 +354,7 @@ ThemeData theme() {
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         enableFeedback: false,
-        backgroundColor: const Color(0xff17181b),
+        backgroundColor: ocean,
         textStyle: font(16, FontWeight.w600).copyWith(fontFamily: family),
         minimumSize: const Size(48, 52),
         animationDuration: const Duration(milliseconds: 100),
@@ -298,7 +376,9 @@ ThemeData theme() {
         textStyle: font(15, FontWeight.w600).copyWith(fontFamily: family),
       ),
     ),
-    iconButtonTheme: const IconButtonThemeData(style: ButtonStyle(enableFeedback:false)),
+    iconButtonTheme: const IconButtonThemeData(
+      style: ButtonStyle(enableFeedback: false),
+    ),
     bottomSheetTheme: const BottomSheetThemeData(
       backgroundColor: Colors.white,
       shape: RoundedRectangleBorder(
@@ -354,6 +434,7 @@ class _App extends State<Sijil> with WidgetsBindingObserver {
     listenable: s,
     builder: (c, _) => MaterialApp(
       key: ValueKey(s.generation),
+      title: s.manager ? 'المدير' : 'العامل',
       locale: const Locale('ar'),
       supportedLocales: const [Locale('ar')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -379,7 +460,24 @@ class _App extends State<Sijil> with WidgetsBindingObserver {
             ),
         ],
       ),
-      home: s.restoring && s.data.isEmpty ? Scaffold(body:SafeArea(child:Center(child:Column(mainAxisSize:MainAxisSize.min,children:[const CircularProgressIndicator(),gap,sub('استعادة تسجيل الدخول'), if(s.offline) button('إعادة المحاولة',s.restore),if(s.offline) link('تسجيل الخروج',s.logout)])))) : s.active && s.data.isNotEmpty
+      home: s.restoring && s.data.isEmpty
+          ? Scaffold(
+              body: SafeArea(
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const CircularProgressIndicator(),
+                      gap,
+                      sub('استعادة تسجيل الدخول'),
+                      if (s.offline) button('إعادة المحاولة', s.restore),
+                      if (s.offline) link('تسجيل الخروج', s.logout),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          : s.active && s.data.isNotEmpty
           ? Builder(builder: widget.screen)
           : Login(s),
     ),
@@ -503,7 +601,9 @@ Widget shell(
                           child: SizedBox.square(
                             dimension: 56,
                             child: IconButton.filled(
-                              style: IconButton.styleFrom(backgroundColor: ink),
+                              style: IconButton.styleFrom(
+                                backgroundColor: teal,
+                              ),
                               tooltip: manager ? 'إضافة حركة' : 'إجراءات حسابي',
                               onPressed: clicked(add),
                               icon: Icon(
@@ -535,13 +635,15 @@ Widget shell(
                                     vertical: 5,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: i == tab ? soft : null,
+                                    color: i == tab
+                                        ? const Color(0xffdcf0ec)
+                                        : null,
                                     borderRadius: radius(24),
                                   ),
                                   child: Icon(
                                     i == tab ? filled[i] : regular[i],
                                     size: 24,
-                                    color: i == tab ? ink : muted,
+                                    color: i == tab ? teal : muted,
                                   ),
                                 ),
                                 Text(
@@ -552,7 +654,7 @@ Widget shell(
                                     i == tab
                                         ? FontWeight.w700
                                         : FontWeight.w500,
-                                    i == tab ? ink : muted,
+                                    i == tab ? teal : muted,
                                   ),
                                 ),
                               ],
@@ -650,69 +752,38 @@ Widget hero(
   String? hint,
   Widget? avatar,
   bool total = false,
-}) => panel([
-  Row(
-    children: [
-      avatar ?? art(image, 46),
-      const SizedBox(width: 12),
-      Expanded(child: strong(caption)),
-    ],
-  ),
-  small,
-  Wrap(
-    spacing: 6,
-    crossAxisAlignment: WrapCrossAlignment.center,
-    children: [
-      FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Text(
-          s.cash(amount.abs(), unit: false),
-          maxLines: 1,
-          style: font(34, FontWeight.w700),
-        ),
-      ),
-      Text(s.project['currency'], style: font(17, FontWeight.w600, muted)),
-    ],
-  ),
-  sub('لغاية ${isolate(total ? s.today : s.to)}'),
-  if (hint != null) sub(hint, amber),
-  const Divider(),
-  LayoutBuilder(
-    builder: (c, b) {
-      final stack =
-          b.maxWidth < 265 || MediaQuery.textScalerOf(c).scale(15) > 19;
-      final cells = [
-        for (final v in stats)
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              sub(v.$1),
-              Text(s.cash(v.$2, unit: false), style: font(17, FontWeight.w600)),
-            ],
-          ),
-      ];
-      return stack
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: cells,
-            )
-          : Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: cells.map((e) => Expanded(child: e)).toList(),
-            );
-    },
-  ),
-  gap,
-  button(action, run, outline: true),
-], main: true);
+  String? personName,
+}) => ledgerHero(
+  s,
+  caption,
+  image,
+  amount,
+  stats,
+  action,
+  run,
+  hint: hint,
+  avatar: avatar,
+  total: total,
+  personName: personName,
+);
 Widget header(BuildContext c, Session s, String name) => Column(
   crossAxisAlignment: CrossAxisAlignment.stretch,
   children: [
     Row(
       children: [
         Expanded(child: title('هلا، $name')),
-        countButton('المحادثة الجماعية',Icons.send_rounded,s.chatUnread,()=>openCommunication(c,s,true)),
-        countButton('الإشعارات',Icons.notifications_none_rounded,s.unread,()=>openCommunication(c,s,false)),
+        countButton(
+          'المحادثة الجماعية',
+          Icons.send_rounded,
+          s.chatUnread,
+          () => openCommunication(c, s, true),
+        ),
+        countButton(
+          'الإشعارات',
+          Icons.notifications_none_rounded,
+          s.unread,
+          () => openCommunication(c, s, false),
+        ),
         iconButton(
           s.hidden ? 'إظهار المبالغ' : 'إخفاء المبالغ',
           s.hidden
@@ -725,15 +796,23 @@ Widget header(BuildContext c, Session s, String name) => Column(
     pair(
       InkWell(
         enableFeedback: false,
-        onTap: clicked(() => menu(c, 'اختر المشروع', [
-          for (final p in rows(s.data['projects']))
-            (
-              p['name'] as String,
-              'building_construction',
-              p['archived'] == true ? 'مؤرشف' : '',
-              () async { try { await s.refresh(projectId: p['id']); } catch (_) { if (c.mounted) message(c, 'تعذر فتح المشروع، حاول مجدداً'); } },
-            ),
-        ])),
+        onTap: clicked(
+          () => menu(c, 'اختر المشروع', [
+            for (final p in rows(s.data['projects']))
+              (
+                p['name'] as String,
+                'building_construction',
+                p['archived'] == true ? 'مؤرشف' : '',
+                () async {
+                  try {
+                    await s.refresh(projectId: p['id']);
+                  } catch (_) {
+                    if (c.mounted) message(c, 'تعذر فتح المشروع، حاول مجدداً');
+                  }
+                },
+              ),
+          ]),
+        ),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: Row(
@@ -755,24 +834,68 @@ Widget header(BuildContext c, Session s, String name) => Column(
 );
 Widget periods(BuildContext c, Session s) {
   final now = s.today, starts = [now, saturday(now), month(now)];
-  final earlier = s.availableMonths.where((m)=>m.compareTo(month(now))<0).toList()..sort((a,b)=>b.compareTo(a));
-  final names = ['اليوم','هذا الأسبوع','هذا الشهر', ...earlier.map((d)=>'شهر ${dt(d).month}${dt(d).year==dt(now).year?'':' / ${dt(d).year}'}'),'مخصّص'];
+  final earlier =
+      s.availableMonths.where((m) => m.compareTo(month(now)) < 0).toList()
+        ..sort((a, b) => b.compareTo(a));
+  final names = [
+    'اليوم',
+    'هذا الأسبوع',
+    'هذا الشهر',
+    ...earlier.map(
+      (d) =>
+          'شهر ${dt(d).month}${dt(d).year == dt(now).year ? '' : ' / ${dt(d).year}'}',
+    ),
+    'مخصّص',
+  ];
   final i = s.periodChoice;
   final old = earlier.indexOf(s.from);
-  final inferred = s.to == now && starts.contains(s.from) ? starts.indexOf(s.from) : old>=0 && s.to==shift(month(s.from,1),-1) ? old+3 : names.length-1;
-  final selected = i == 0 && s.from==now && s.to==now ? 0 : i==1 && s.from==starts[1] && s.to==now ? 1 : i==2 && s.from==starts[2] && s.to==now ? 2 : inferred;
+  final inferred = s.to == now && starts.contains(s.from)
+      ? starts.indexOf(s.from)
+      : old >= 0 && s.to == shift(month(s.from, 1), -1)
+      ? old + 3
+      : names.length - 1;
+  final selected = i == 0 && s.from == now && s.to == now
+      ? 0
+      : i == 1 && s.from == starts[1] && s.to == now
+      ? 1
+      : i == 2 && s.from == starts[2] && s.to == now
+      ? 2
+      : inferred;
   return choices(names, selected, (i) async {
     try {
-      if(i<3){ s.periodChoice=i; await s.refresh(start:starts[i],end:now); return; }
-      if(i<names.length-1){ s.periodChoice=-1; final d=earlier[i-3]; await s.refresh(start:d,end:shift(month(d,1),-1)); return; }
-      final r=await showDateRangePicker(context:c,firstDate:DateTime(1900),lastDate:DateTime(2199));
-      if(r!=null && c.mounted){
-        playClick();
-        if(r.duration.inDays>366){message(c,'اختر سنة أو أقل');return;}
-        s.periodChoice=-1; await s.refresh(start:iso(r.start),end:iso(r.end));
+      if (i < 3) {
+        s.periodChoice = i;
+        await s.refresh(start: starts[i], end: now);
+        return;
       }
-    } catch(e){if(c.mounted) message(c,'تعذر تحديث الفترة، جرّب مجدداً');}
+      if (i < names.length - 1) {
+        s.periodChoice = -1;
+        final d = earlier[i - 3];
+        await s.refresh(start: d, end: shift(month(d, 1), -1));
+        return;
+      }
+      final r = await showDateRangePicker(
+        context: c,
+        firstDate: DateTime(1900),
+        lastDate: DateTime(2199),
+      );
+      if (r != null && c.mounted) {
+        playClick();
+        if (r.duration.inDays > 366) {
+          message(c, 'اختر سنة أو أقل');
+          return;
+        }
+        s.periodChoice = -1;
+        await s.refresh(start: iso(r.start), end: iso(r.end));
+      }
+    } catch (e) {
+      if (c.mounted) message(c, 'تعذر تحديث الفترة، جرّب مجدداً');
+    }
   });
 }
 
-String dayState(dynamic state) => state==null ? 'غير مسجّل' : state.toString().startsWith('إجازة') ? 'يومية سابقة' : state.toString();
+String dayState(dynamic state) => state == null
+    ? 'غير مسجّل'
+    : state.toString().startsWith('إجازة')
+    ? 'يومية سابقة'
+    : state.toString();
