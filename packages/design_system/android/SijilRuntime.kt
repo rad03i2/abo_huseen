@@ -85,9 +85,9 @@ internal object SijilRuntime {
         cipher.init(Cipher.ENCRYPT_MODE,key())
         val stored=Base64.encodeToString(cipher.iv,Base64.NO_WRAP)+":"+Base64.encodeToString(cipher.doFinal(text.toByteArray(Charsets.UTF_8)),Base64.NO_WRAP)
         val editor=prefs(c).edit().putString("session",stored)
-        if(old!=name)editor.remove("observed")
+        if(old!=name){editor.remove("observed");prefs(c).all.keys.filter{it.startsWith("inbox_seen_")}.forEach{editor.remove(it)}}
         check(editor.commit())
-        if(!next.optBoolean("manager")){runCatching{schedule(c)};enableLive(c)}
+        runCatching{schedule(c)};enableLive(c)
     }
     @Synchronized fun clear(c:Context) {
         prefs(c).edit().clear().commit()
@@ -143,6 +143,24 @@ internal object SijilRuntime {
         // Lock-screen text omits wages and other personal details.
         notify(c,title,"افتح تطبيق سجل للاطلاع على تفاصيل حسابك",version.toInt())
     }
+    @Synchronized fun observeInbox(c:Context,data:JSONObject){
+        val session=load(c)?.let{JSONObject(it)}?:return
+        if(data.optString("username")!=session.getJSONObject("auth").optString("username"))return
+        val project=data.optString("project");if(project.isEmpty()||project!=session.optString("project"))return
+        val notices=data.optJSONArray("notices")?:return
+        val key="inbox_seen_"+project
+        val seen=prefs(c).getLong(key,0)
+        var newest=seen
+        val pending=mutableListOf<JSONObject>()
+        for(i in 0 until notices.length()){
+            val n=notices.optJSONObject(i)?:continue
+            val seq=n.optLong("seq");newest=maxOf(newest,seq)
+            if(seq>seen&&!n.optBoolean("read"))pending.add(n)
+        }
+        if(newest>seen)prefs(c).edit().putLong(key,newest).apply()
+        // Limit a backlog alert burst; the complete inbox remains on the server.
+        for(n in pending.take(4).reversed())notify(c,n.optString("title"),n.optString("body"),(n.optLong("seq")%1000000000L).toInt()+10000)
+    }
     private fun notify(c:Context,title:String,body:String,id:Int) {
         if(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return
         channel(c)
@@ -161,7 +179,7 @@ internal object SijilRuntime {
     fun enableLive(c:Context) {
         if(!prefs(c).getBoolean("live_enabled",true))return
         val session=load(c)?.let{runCatching{JSONObject(it)}.getOrNull()}?:return
-        if(session.optBoolean("manager"))return
+        
         if(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return
         // Android requires an explicit visible activity for starting a data-sync service.
         if(!visible)return
@@ -179,7 +197,7 @@ internal object SijilRuntime {
         if(visible)return
         val initial=load(c)?:return
         val s=JSONObject(initial)
-        if(s.optBoolean("manager"))return
+        
         val base=s.optString("url");if(!base.startsWith("https://")||s.optString("key").isEmpty())return
         fun call(q:JSONObject):JSONObject {
             val conn=URL("$base/functions/v1/sijil").openConnection() as HttpURLConnection
@@ -190,17 +208,8 @@ internal object SijilRuntime {
                 check(conn.responseCode==200);return JSONObject(conn.inputStream.bufferedReader().use{it.readText()})
             }finally{conn.disconnect()}
         }
-        val zone=TimeZone.getTimeZone("Asia/Baghdad")
-        val format=SimpleDateFormat("yyyy-MM-dd",Locale.US).apply{timeZone=zone}
-        val cal=Calendar.getInstance(zone)
-        val now=format.format(cal.time)
-        cal.set(Calendar.DAY_OF_MONTH,1);cal.add(Calendar.MONTH,-11)
-        val start=format.format(cal.time)
-        fun read():JSONObject = call(JSONObject(s.getJSONObject("auth").toString()).put("action","read").put("project",s.optString("project")).put("from",start).put("to",now))
-        val old=prefs(c).getString("observed",null)?.let{runCatching{JSONObject(it)}.getOrNull()}
-        val version=call(JSONObject(s.getJSONObject("auth").toString()).put("action","version"))
-        if(old!=null&&old.optString("project")==s.optString("project")&&version.has("version")&&version.optLong("version")==old.optLong("version"))return
-        var result=if(version.has("error"))version else read()
+        fun read():JSONObject = call(JSONObject(s.getJSONObject("auth").toString()).put("action","comm").put("project",s.optString("project")).put("args",JSONObject().put("summary",true)))
+        var result=read()
         if(result.optString("error").startsWith("انتهت الجلسة")&&!visible&&load(c)==initial){
             val refresh=s.optString("refreshToken")
             if(refresh.isEmpty())return
@@ -217,7 +226,7 @@ internal object SijilRuntime {
             if(visible)return
             result=read()
         }
-        if(!visible&&load(c)==s.toString()&&!result.has("error"))observe(c,result)
+        if(!visible&&load(c)==s.toString()&&!result.has("error"))observeInbox(c,result)
     }
 }
 class SijilSyncJob:JobService(){
@@ -262,7 +271,7 @@ class SijilLiveSync:Service(){
     }
     private fun tick(){
         val saved=SijilRuntime.load(this)?.let{JSONObject(it)}
-        if(saved==null||saved.optBoolean("manager")||!SijilRuntime.liveEnabled(this)){stopSelf();return}
+        if(saved==null||!SijilRuntime.liveEnabled(this)){stopSelf();return}
         if(SijilRuntime.visible){socket?.cancel();socket=null;return}
         SijilRuntime.poll(this)
         val current=SijilRuntime.load(this)?.let{JSONObject(it)}?:return
@@ -345,7 +354,7 @@ class SijilUpdateProvider:ContentProvider(){
     }
 }
 internal object SijilUpdater {
-    @Synchronized fun download(c:Context,link:String,expected:String):File{
+    @Synchronized fun download(c:Context,link:String,expected:String,target:Long,expectedBytes:Long,progress:(String,Long,Long)->Unit):File{
         require(link.startsWith("https://github.com/rad03i2/abo_huseen/releases/download/"))
         val file=File(c.cacheDir,"sijil-update.apk")
         val tmp=File(c.cacheDir,"sijil-update.partial.apk")
@@ -355,12 +364,19 @@ internal object SijilUpdater {
             val digest=MessageDigest.getInstance("SHA-256")
             try{
                 require(connection.responseCode==200)
+                require(expectedBytes in 1L..(200L*1024*1024))
                 require(connection.url.protocol=="https" && (connection.url.host=="github.com"||connection.url.host.endsWith(".githubusercontent.com")))
                 connection.inputStream.use{input->tmp.outputStream().use{output->
-                    val buf=ByteArray(32768);var total=0L
-                    while(true){val n=input.read(buf);if(n<0)break;total+=n;require(total<200L*1024*1024);digest.update(buf,0,n);output.write(buf,0,n)}
+                    val buf=ByteArray(32768);var total=0L;var last=0L
+                    progress("download",0,expectedBytes)
+                    while(true){val n=input.read(buf);if(n<0)break;total+=n;require(total<=expectedBytes);digest.update(buf,0,n);output.write(buf,0,n)
+                        val now=android.os.SystemClock.elapsedRealtime()
+                        if(now-last>=180||total==expectedBytes){progress("download",total,expectedBytes);last=now}
+                    }
+                    require(total==expectedBytes)
                 }}
             }finally{connection.disconnect()}
+            progress("verify",expectedBytes,expectedBytes)
             val actual=digest.digest().joinToString(""){"%02x".format(it)}
             require(expected.removePrefix("sha256:").lowercase()==actual)
             @Suppress("DEPRECATION") val flag=if(Build.VERSION.SDK_INT>=28)PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
@@ -370,6 +386,8 @@ internal object SijilUpdater {
             require(apk.packageName==c.packageName)
             @Suppress("DEPRECATION") val newer=if(Build.VERSION.SDK_INT>=28)apk.longVersionCode>current.longVersionCode else apk.versionCode>current.versionCode
             require(newer)
+            @Suppress("DEPRECATION") val targetCode=if(Build.VERSION.SDK_INT>=28)apk.longVersionCode else apk.versionCode.toLong()
+            require(targetCode==target)
             @Suppress("DEPRECATION") val nextSigners=if(Build.VERSION.SDK_INT>=28) apk.signingInfo?.apkContentsSigners?.toSet() else apk.signatures?.toSet()
             @Suppress("DEPRECATION") val currentSigners=if(Build.VERSION.SDK_INT>=28) current.signingInfo?.apkContentsSigners?.toSet() else current.signatures?.toSet()
             require(!nextSigners.isNullOrEmpty()&&nextSigners==currentSigners)

@@ -72,6 +72,27 @@ class Session extends ChangeNotifier {
   Session(this.manager, {Transport? api,SessionVault? vault}) : api=api??Api(),vault=vault??(demo?null:AndroidSessionVault());
   final SessionVault? vault;
   RowData homeData={};
+  RowData communication={};
+  int _commSerial=0;
+  bool _commBusy=false;
+  int get unread => (communication['unread'] as num?)?.toInt()??0;
+  int get chatUnread => (communication['chatUnread'] as num?)?.toInt()??0;
+  Future<RowData> commAction(String action,{RowData args=const {},String? projectId}) async {
+    if(demo) throw 'المحادثة والإشعارات متاحة في النسخة السحابية';
+    final id=projectId??project['id'],epoch=generation,serial=++_commSerial;
+    if(id==null||!active)throw 'اختر المشروع أولاً';
+    final result=await call({'action':action,'project':id,'args':args});
+    if(epoch==generation&&!_disposed&&id==project['id']&&serial==_commSerial&&args['beforeMessage']==null&&args['beforeNotice']==null){
+      communication=result;_tell();
+      unawaited(runtime.invokeMethod<void>('observeInbox',jsonEncode(result)).catchError((_){}));
+    }
+    return result;
+  }
+  Future<void> refreshCommunication() async {
+    if(demo||!active||_paused||_disposed||_commBusy||project['id']==null)return;
+    _commBusy=true;
+    try{await commAction('comm');}catch(_){}finally{_commBusy=false;}
+  }
   String? refreshToken;
   bool restoring=false,_restoreRunning=false,_restored=false,_disposed=false, _homeBusy=false;
   Future<bool>? _renewal;
@@ -165,6 +186,7 @@ class Session extends ChangeNotifier {
         if(_disposed||_paused||epoch!=generation||_refreshInFlight>0)return;
         if(offline||x['version']!=data['version']||today!=baghdad)await retry();
         else if(!manager&&homeData.isEmpty)await refreshHome();
+        unawaited(refreshCommunication());
       }catch(_){}finally{_polling=false;}
     });
   }
@@ -178,7 +200,7 @@ class Session extends ChangeNotifier {
       final result=await read(start:month(now,-11),end:now,projectId:id);
       if(n!=generation||id!=project['id']||_disposed||_paused)return;
       homeData=result;_tell();
-      if(!demo)unawaited(runtime.invokeMethod<void>('observe',jsonEncode(result)).catchError((_){}));
+      
     }catch(_){}finally{_homeBusy=false;}
   }
   Future<void> _months() async {
@@ -255,7 +277,7 @@ class Session extends ChangeNotifier {
           if (epoch != generation || locked || _paused || _disposed) return;
           try {
             final msg = jsonDecode(raw);
-            if (msg['event'] == 'postgres_changes') unawaited(retry());
+            if (msg['event'] == 'postgres_changes') {unawaited(retry());unawaited(refreshCommunication());}
             if (msg['event'] == 'phx_error' ||
                 msg['event'] == 'phx_close' ||
                 msg['payload']?['status'] == 'error')
@@ -360,7 +382,7 @@ class Session extends ChangeNotifier {
     );
     if (serial != reads || _disposed) return;
     final previousProject=project['id'];
-    if(previousProject!=r['project']?['id'])homeData={};
+    if(previousProject!=r['project']?['id']){homeData={};communication={};_commSerial++;}
     data = r;
     if(previousProject!=project['id'] && vault!=null && auth.isNotEmpty && _restored) unawaited(_persist().catchError((_){}));
     if(!manager && homeData.isEmpty && r['to']==r['today'])homeData=r;
@@ -370,6 +392,7 @@ class Session extends ChangeNotifier {
     updated = stamp(DateTime.now().toUtc().toIso8601String());
     offline = locked = false;
     _tell();
+    unawaited(refreshCommunication());
     } finally { _refreshInFlight--; }
   }
 
@@ -436,7 +459,7 @@ class Session extends ChangeNotifier {
     if(_disposed)return;
     _paused=false;
     if(restoring){unawaited(restore());return;}
-    if(active){_start();unawaited(retry());}
+    if(active){_start();unawaited(retry());unawaited(refreshCommunication());}
   }
 
   void clear() {
@@ -447,7 +470,7 @@ class Session extends ChangeNotifier {
     generation++;
     reads++;
     auth = {};
-    refreshToken=null;homeData={};availableMonths.clear();_monthProject=null;_monthVersion=null;restoring=false;_restored=true;
+    refreshToken=null;homeData={};communication={};_commSerial++;availableMonths.clear();_monthProject=null;_monthVersion=null;restoring=false;_restored=true;
     if(vault!=null)unawaited(vault!.wipe().catchError((_){}));
     data = {};
     hidden = offline = locked = false;

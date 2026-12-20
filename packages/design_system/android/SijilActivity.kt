@@ -40,7 +40,13 @@ class StatementProvider : ContentProvider() {
 
 open class SijilActivity : FlutterActivity() {
     private var effects:SijilEffects?=null
-    private data class Update(val url:String,val sha:String,val result:MethodChannel.Result)
+    private data class Update(val url:String,val sha:String,val target:Long,val bytes:Long,val result:MethodChannel.Result)
+    private var progressChannel:MethodChannel?=null
+    private fun installedCode():Long{
+        @Suppress("DEPRECATION") val info=packageManager.getPackageInfo(packageName,0)
+        @Suppress("DEPRECATION") return if(android.os.Build.VERSION.SDK_INT>=28)info.longVersionCode else info.versionCode.toLong()
+    }
+    private fun progress(phase:String,done:Long,total:Long){runOnUiThread{progressChannel?.invokeMethod("progress",mapOf("phase" to phase,"done" to done,"total" to total))}}
     private var update:Update?=null
 
     // Flutter delegates SystemSound.click to decorView.playSoundEffect. Keep
@@ -58,7 +64,7 @@ open class SijilActivity : FlutterActivity() {
         mutePlatformClick()
         if(!hasFocus)effects?.stopTouch()
     }
-    override fun onDestroy(){effects?.release();effects=null;super.onDestroy()}
+    override fun onDestroy(){effects?.release();effects=null;progressChannel=null;super.onDestroy()}
 
     private fun background(result:MethodChannel.Result,work:()->Any?){
         SijilRuntime.io.execute{
@@ -74,8 +80,14 @@ open class SijilActivity : FlutterActivity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
-        if(requestCode!=823)return
         val request=update?:return
+        if(requestCode==824){
+            val actual=installedCode()
+            if(actual>=request.target)finishUpdate(request)
+            else finishUpdate(request,"install","لم يكتمل تثبيت الإصدار الجديد. النسخة الحالية ما زالت مثبتة.")
+            return
+        }
+        if(requestCode!=823)return
         if(android.os.Build.VERSION.SDK_INT<26||packageManager.canRequestPackageInstalls()){
             beginDownload(request)
         }else finishUpdate(request,"permission","لم يُمنح إذن تثبيت التحديث. يمكنك المحاولة مرة أخرى.")
@@ -84,16 +96,18 @@ open class SijilActivity : FlutterActivity() {
         val app=applicationContext
         Thread{
             try{
-                SijilUpdater.download(app,request.url,request.sha)
+                SijilUpdater.download(app,request.url,request.sha,request.target,request.bytes,::progress)
+                getSharedPreferences("sijil_update",Context.MODE_PRIVATE).edit().putLong("pending",request.target).commit()
                 runOnUiThread{
                     if(isFinishing||isDestroyed||!SijilRuntime.visible){
                         finishUpdate(request,"install","ارجع إلى سجل واضغط تحديث التطبيق لتثبيته")
                     }else try{
                         val uri=Uri.parse("content://$packageName.updates/update.apk")
-                        val intent=Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        startActivity(intent)
-                        finishUpdate(request)
+                        require(request.target>installedCode())
+                        progress("install",request.bytes,request.bytes)
+                        @Suppress("DEPRECATION") val intent=Intent(Intent.ACTION_INSTALL_PACKAGE).setData(uri)
+                            .putExtra(Intent.EXTRA_RETURN_RESULT,true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        startActivityForResult(intent,824)
                     }catch(_:Exception){finishUpdate(request,"install","تعذر فتح مثبت Android")}
                 }
             }catch(_:Exception){runOnUiThread{finishUpdate(request,"verify","تعذر تنزيل التحديث أو التحقق من توقيعه، حاول مجدداً")}}
@@ -112,6 +126,7 @@ open class SijilActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        progressChannel=MethodChannel(engine.dartExecutor.binaryMessenger,"iq.sijil/update_progress")
         effects=runCatching{SijilEffects(this)}.getOrNull()
         mutePlatformClick()
         val app=applicationContext
@@ -123,6 +138,7 @@ open class SijilActivity : FlutterActivity() {
               "saveSession"->{val value=call.arguments as String;background(result){SijilRuntime.save(app,value);null}}
               "clearSession"->background(result){SijilRuntime.clear(app);null}
               "sound"->{effects?.play(call.arguments as String);result.success(null)}
+              "observeInbox"->{val value=call.arguments as String;background(result){SijilRuntime.observeInbox(app,org.json.JSONObject(value));null}}
               "observe"->{val value=call.arguments as String;background(result){SijilRuntime.observe(app,org.json.JSONObject(value));null}}
               "enableLiveSync"->{
                 if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
@@ -140,7 +156,15 @@ open class SijilActivity : FlutterActivity() {
                 @Suppress("DEPRECATION") val info=packageManager.getPackageInfo(packageName,0)
                 result.success(mapOf("name" to info.versionName,"code" to if(android.os.Build.VERSION.SDK_INT>=28) info.longVersionCode else info.versionCode.toLong()))
               }
-              "installUpdate"->requestUpdate(Update(call.argument<String>("url")!!,call.argument<String>("sha")!!,result))
+              "installStatus"->{
+                 val p=getSharedPreferences("sijil_update",Context.MODE_PRIVATE)
+                 val target=p.getLong("pending",0)
+                 val actual=installedCode()
+                 if(target>0&&actual>=target){p.edit().remove("pending").apply();result.success("تم تثبيت الإصدار الجديد بنجاح")}
+                 else if(target>actual)result.success("التحديث السابق لم يكتمل • الإصدار المثبت: "+actual)
+                 else result.success(null)
+              }
+              "installUpdate"->requestUpdate(Update(call.argument<String>("url")!!,call.argument<String>("sha")!!,(call.argument<Number>("target")!!).toLong(),(call.argument<Number>("bytes")!!).toLong(),result))
               else->result.notImplemented()
             }
           }catch(_:Exception){result.error("runtime","تعذر إكمال العملية على هذا الجهاز",null)}

@@ -14,6 +14,7 @@ part 'forms.dart';
 part 'statement.dart';
 part 'login.dart';
 part 'updates.dart';
+part 'communication.dart';
 
 const bg = Color(0xfffafafb),
     ink = Color(0xff151619),
@@ -710,6 +711,8 @@ Widget header(BuildContext c, Session s, String name) => Column(
     Row(
       children: [
         Expanded(child: title('هلا، $name')),
+        countButton('المحادثة الجماعية',Icons.send_rounded,s.chatUnread,()=>openCommunication(c,s,true)),
+        countButton('الإشعارات',Icons.notifications_none_rounded,s.unread,()=>openCommunication(c,s,false)),
         iconButton(
           s.hidden ? 'إظهار المبالغ' : 'إخفاء المبالغ',
           s.hidden

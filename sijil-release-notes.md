@@ -49,3 +49,8 @@ The visual test navigates through both role interfaces, checks layout at widths 
 - Eight matching 3D engineer portraits with stable code-based palettes, and
   original footing, column cage and suspended slab rebar illustrations.
 - Android app IDs and release signing are unchanged; upgrade in place.
+
+## 1.2.0+5
+- Project-scoped group chat and private recipient inbox, server-enforced membership, durable history, unread counts, sender identity and opaque realtime invalidation. Worker payments and attendance generate personal detailed notices; requests and chat notify their appropriate recipients.
+- Download progress uses real bytes, validates exact release build, size, SHA-256, package and signing certificate. Android installer reports installation outcome; installed build is displayed from PackageManager rather than a cached label.
+- Existing release signing, package names, ledger and audio assets unchanged.

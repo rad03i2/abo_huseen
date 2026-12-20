@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import postgres from "postgres";
 import { serve, failure } from "./service.mjs";
 import { check } from "./rules.mjs";
+import { communicate, publishNotices } from "./communication.mjs";
 
 const env = (name: string) => {
   const value = Deno.env.get(name);
@@ -123,6 +124,7 @@ Deno.serve(async (request) => {
             await sql`insert into sijil.memberships(uid,org,username,worker) values(${created.id},${org},${name},${worker}) returning *`;
           return membership(r);
         },
+        async communication(user: Item, query: Item) { return await communicate(sql,user,query); },
         async load(org: string) {
           const [row] =
             await sql`select version from sijil.organizations where id=${org} for update`;
@@ -151,6 +153,7 @@ Deno.serve(async (request) => {
               (r: Item) => before.get(r.id) !== JSON.stringify(r),
             );
           await sql`select sijil.post(${user.org},${user.uid},${version},${key},${op.fingerprint},${sql.json(op.result)},${sql.json(delta)})`;
+          await publishNotices(sql,db,user,delta);
         },
       };
       return await serve(store, q);

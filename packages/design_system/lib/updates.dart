@@ -8,6 +8,11 @@ Future<void> checkUpdate(BuildContext c, Session s) async {
   _checkingUpdate = true;
   final nav = Navigator.of(c, rootNavigator: true);
   DialogRoute<void>? progress;
+  const bridge=MethodChannel('iq.sijil/update_progress');
+  final state=ValueNotifier<RowData>({'phase':'search','done':0,'total':0});
+  bridge.setMethodCallHandler((call) async {
+    if(call.method=='progress'&&call.arguments is Map)state.value=Map<String,dynamic>.from(call.arguments as Map);
+  });
   void closeProgress() {
     final route = progress;
     progress = null;
@@ -21,11 +26,20 @@ Future<void> checkUpdate(BuildContext c, Session s) async {
       builder: (_) => PopScope(
         canPop: false,
         child: AlertDialog(
-          content: Row(children: [
-            const SizedBox.square(dimension: 28, child: CircularProgressIndicator(strokeWidth: 3)),
-            const SizedBox(width: 16),
-            Expanded(child: Text(label)),
-          ]),
+          title:Text('تحديث سجل',style:font(20,FontWeight.w700)),
+          content:ValueListenableBuilder<RowData>(valueListenable:state,builder:(_,v,__){
+            final phase=v['phase'];
+            final done=(v['done'] as num? ?? 0).toDouble(),total=(v['total'] as num? ?? 0).toDouble();
+            final fraction=total>0?(done/total).clamp(0.0,1.0).toDouble():null;
+            final status=phase=='download'?'جارٍ تنزيل الإصدار الجديد':phase=='verify'?'التحقق من سلامة الملف والتوقيع':phase=='install'?'أكمل التثبيت في شاشة Android':label;
+            return Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+              Text(status,style:font(15,FontWeight.w600)),gap,
+              LinearProgressIndicator(value:phase=='search'?null:fraction,minHeight:9,borderRadius:radius(8),color:teal,backgroundColor:soft),
+              small,
+              if(fraction!=null)pair(sub('${(done/1000000).toStringAsFixed(1)} / ${(total/1000000).toStringAsFixed(1)} MB'),strong('${(fraction*100).floor()}%')),
+              if(phase=='install')sub('اكتمل التنزيل والتحقق؛ التثبيت النهائي يتولاه النظام.'),
+            ]);
+          }),
         ),
       ),
     );
@@ -75,13 +89,16 @@ Future<void> checkUpdate(BuildContext c, Session s) async {
       ok:'تنزيل وتثبيت',
     );
     if (!approved || !c.mounted) return;
+    state.value={'phase':'download','done':0,'total':asset['size']};
     showProgress('جارٍ تنزيل التحديث والتحقق منه…');
     await runtime.invokeMethod<void>('installUpdate', {
       'url': asset['browser_download_url'],
       'sha': asset['digest'],
+      'target': latest,
+      'bytes': asset['size'],
     });
     closeProgress();
-    if(c.mounted) message(c,'أكمل التثبيت في شاشة Android');
+    if(c.mounted) message(c,'تم استلام نتيجة التثبيت من Android');
   } on PlatformException catch(e) {
     closeProgress();
     if(c.mounted) message(c,e.message??'تعذّر تثبيت التحديث');
@@ -90,6 +107,28 @@ Future<void> checkUpdate(BuildContext c, Session s) async {
     if(c.mounted) message(c,e is String?e:'تعذر البحث عن التحديث، حاول مجدداً');
   } finally {
     closeProgress();
+    bridge.setMethodCallHandler(null);
+    // Dialog routes can retain listeners until the closing overlay is removed.
+    final notifier=state;Future<void>.delayed(const Duration(milliseconds:500),notifier.dispose);
     _checkingUpdate = false;
   }
+}
+
+class InstalledVersion extends StatefulWidget {
+  const InstalledVersion({super.key});
+  @override State<InstalledVersion> createState()=>_InstalledVersionState();
+}
+class _InstalledVersionState extends State<InstalledVersion> {
+  late final Future<List<dynamic>> info=Future.wait([
+    runtime.invokeMapMethod<String,dynamic>('version').catchError((_)=>null),
+    runtime.invokeMethod<String>('installStatus').catchError((_)=>null),
+  ]);
+  @override Widget build(BuildContext c)=>FutureBuilder<List<dynamic>>(future:info,builder:(_,snapshot){
+    final v=snapshot.data?.first;
+    if(v is! Map)return const SizedBox.shrink();
+    return Padding(padding:const EdgeInsets.only(bottom:10),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      sub('الإصدار المثبّت ${v['name']} • البناء ${v['code']}'),
+      if(snapshot.data!.last!=null) sub('${snapshot.data!.last}',teal),
+    ]));
+  });
 }

@@ -121,6 +121,10 @@ export async function serve(store, q) {
     await store.save(u);
     return {};
   }
+  if (["comm","chatSend","commRead","chatRead"].includes(op)) {
+    check(store.communication,"المحادثة متاحة في النسخة السحابية");
+    return await store.communication(u,q);
+  }
   const db = await store.load(u.org);
   if (op === "version") return { version: db.version };
   if (["read", "getMyStatement", "getContractSummary", "pdf"].includes(op)) {
