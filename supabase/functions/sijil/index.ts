@@ -86,14 +86,20 @@ Deno.serve(async (request) => {
           const { uid, name, org, worker, disabled, ...state } = user;
           await sql`update sijil.memberships set username=${name},security_state=${sql.json(state)},disabled=${!!disabled} where uid=${uid} and org=${org}`;
         },
-        async verify(u: Item, password: string) {
+        async verify(u: Item, password: string, includeRefresh = false) {
           const [a] = await sql`select email from auth.users where id=${u.uid}`;
           if (!a || !password) return;
           const r = await auth("/token?grant_type=password", "POST", {
             email: a.email,
             password,
           });
-          if (r?.user?.id === u.uid) return r.access_token;
+          if (r?.user?.id === u.uid) {
+            return includeRefresh ? { token: r.access_token, refreshToken: r.refresh_token } : r.access_token;
+          }
+        },
+        async renew(u: Item, refreshToken: string) {
+          const r = await auth("/token?grant_type=refresh_token", "POST", { refresh_token: refreshToken });
+          if (r?.user?.id === u.uid) return { token: r.access_token, refreshToken: r.refresh_token };
         },
         async valid(u: Item, token: string) {
           return (await auth("/user", "GET", undefined, token))?.id === u.uid;

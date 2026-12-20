@@ -19,3 +19,20 @@ Do not put the signing key or password into Git. Use a dedicated permanent PKCS1
 The release tag format is `v1.1.0-build2`; increment both Flutter app versions for future releases. The in-app updater verifies the release asset checksum, package, installed signing certificate, and newer Android version code before requesting Android's installation confirmation. The first transition from a debug-signed installation to the permanent release certificate may require uninstalling the old APK once. The application data remains in Supabase; local session storage is removed on uninstall.
 
 The visual test navigates through both role interfaces, checks layout at widths 320–800 and large text, and checks rendered widgets in memory without publishing screenshots of financial or worker information. The older PNG files are historical design references, not current test baselines.
+
+## 1.1.1+3
+
+- Rotating Supabase Auth refresh tokens replace locally stored passwords; the upgrade
+  migrates the encrypted legacy session once. Sign-out and administrative revocation
+  invalidate renewal. Sessions expire after 30 days without renewal.
+- Worker-only Supabase Realtime background monitoring uses a visible Android data-sync
+  service, with a 12-second version-check fallback while active and the platform's
+  periodic job after service interruption. The quiet ongoing notification identifies
+  the background work and offers a stop action. Android power policies, the Android 15
+  six-hour background limit, and user force-stop can interrupt delivery. This release
+  uses no Firebase or other push provider.
+- The worker home uses the server's full balance as of today, independent of the
+  report period. Previous leave ledger amounts remain intact and are labelled as
+  historical daily entries. Attendance validation names the affected worker.
+- Verify virtual and physical phone tests separately. Permanent signing still
+  requires the existing repository signing secret and secure backup.

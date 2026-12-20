@@ -64,7 +64,7 @@ export function report(data, worker, compact = false) {
     rows.push(
       ["الأجر العادي", "", money(s.regular), ""],
       ["الإضافي", "", money(s.extra), ""],
-      ["الإجازات", "", money(s.leave), ""],
+      ...(s.leave ? [["مبالغ يوميات سابقة", "", money(s.leave), ""]] : []),
       ["المستلم", "", money(s.received), ""],
       ["المعاد", "", money(s.returned), ""],
     );
@@ -96,7 +96,7 @@ export function report(data, worker, compact = false) {
   if (!compact)
     for (const e of [...s.history].reverse()) {
       rows.push([
-        e.state ?? labels[e.kind],
+        e.state?.startsWith("إجازة") ? "يومية سابقة" : e.state ?? labels[e.kind],
         e.date,
         e.pending ? "غير مسعّر" : money(e.value ?? e.amount),
         money(e.balance),

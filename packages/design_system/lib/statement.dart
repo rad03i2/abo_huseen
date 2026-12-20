@@ -300,31 +300,6 @@ Future<void> historyPage(
     );
 }
 
-Widget leaveList(BuildContext c, Session s, RowData w) => Column(
-  crossAxisAlignment: CrossAxisAlignment.stretch,
-  children: [
-    for (final b in rows(w['leaveBalances'])) ...[
-      strong("${b['type']} • متبقّي ${b['remaining']}"),
-      sub(
-        "من ${b['from']} • ممنوح ${b['granted']} • مرحّل ${b['carry']} • تعديل ${b['adjustment']}",
-      ),
-      sub("مستخدم ${b['used']} • قادم ${b['upcoming']}"),
-      small,
-    ],
-    for (final group in ['المقبلة', 'المستخدمة']) ...[
-      section(group, image: 'beach_with_umbrella'),
-      for (final e
-          in rows(group == 'المقبلة' ? w['upcoming'] : w['history']).where(
-            (e) =>
-                e['state']?.startsWith('إجازة') == true &&
-                ((group == 'المقبلة') == (e['date'].compareTo(s.today) > 0)),
-          ))
-        movement(c, s, e),
-    ],
-    sub('تظهر الإجازات المستخدمة خلال الفترة المحددة'),
-  ],
-);
-
 void choosePdf(BuildContext c, Session s, {String? worker, String? closure}) =>
     menu(c, 'نوع الكشف', [
       (

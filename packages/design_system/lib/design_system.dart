@@ -194,12 +194,16 @@ Widget choices(List<String> names, int current, ValueChanged<int> change) =>
     );
 
 Widget workerAvatar(RowData w, [double size = 52]) {
-  final colors = [const Color(0xffe1f0ed), const Color(0xfff9ead8), const Color(0xffe8eafd), const Color(0xffe0edf7)];
-  final images = [FluentIcons.person_24_filled,FluentIcons.person_24_regular,FluentIcons.person_24_filled,FluentIcons.person_24_regular];
+  const colors = [Color(0xffe1f0ed), Color(0xfff9ead8), Color(0xffe8eafd), Color(0xffe0edf7), Color(0xffe8f0df)];
+  const inks = [Color(0xff176c64), Color(0xff915210), Color(0xff51469a), Color(0xff245b82), Color(0xff43652d)];
+  const portraits = [Icons.engineering_rounded, Icons.handyman_rounded, Icons.architecture_rounded, Icons.construction_rounded, Icons.person_rounded];
   final id = (w['id'] ?? w['name'] ?? '').toString();
-  final index = id.codeUnits.fold<int>(0, (a,b)=>a+b) % colors.length;
+  final index = id.codeUnits.fold<int>(0, (a,b)=>(a*31+b)&0x7fffffff) % colors.length;
   return Container(width:size,height:size,decoration:BoxDecoration(color:colors[index],borderRadius:radius(size*.32)),
-    child: Stack(alignment:Alignment.center,children:[Icon(images[index],size:size*.68,color:const Color(0xff315c65)), if(index<2) Positioned(top:1,right:2,child:art('rescue_workers_helmet',size*.46))]));
+    child: Stack(alignment:Alignment.center,children:[
+      Icon(portraits[index],size:size*.67,color:inks[index]),
+      if(index==4) Positioned(top:1,right:2,child:art('rescue_workers_helmet',size*.45)),
+    ]));
 }
 Widget actionCard(String label, String image, VoidCallback run, {Color color = teal}) => Expanded(
   child: Padding(padding: const EdgeInsets.all(3), child: Material(color: color.withValues(alpha:.07),borderRadius:radius(16),
@@ -316,7 +320,7 @@ class _App extends State<Sijil> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) s.pause();
-    if (state == AppLifecycleState.resumed) { if(s.active) unawaited(s.retry()); else if(s.restoring) unawaited(s.restore()); }
+    if (state == AppLifecycleState.resumed) { if(s.restoring) unawaited(s.restore()); else if(s.active) unawaited(s.retry()); }
   }
 
   @override

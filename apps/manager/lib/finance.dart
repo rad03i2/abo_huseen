@@ -321,7 +321,7 @@ void payment(
   edit(
     c,
     s,
-    back ? 'استرجعت من عامل' : 'دفعت لعامل',
+    back ? 'استرجعت من عامل' : advance ? 'سلفة لعامل' : 'دفعت لعامل',
     back ? 'recordWorkerReturn' : 'postWorkerPayment',
     (f) => [
       if (request == null)

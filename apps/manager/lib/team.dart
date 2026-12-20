@@ -339,7 +339,7 @@ void attendance(BuildContext c, Session s, {String? worker,String? date,RowData?
   Future<void> fetch(Draft f) async {
     final d=f.date;
     f.set(() {loading=true;loadError=null;selected=d;existing.clear();snapshot=null;
-      for(final w in people){final k=w['id']; for(final field in [k,'m$k','e$k','note$k','changed$k']){f.v.remove(field);if(f.controllers[field]!=null)f.controllers[field]!.text='';} }
+      for(final w in people){final k=w['id']; for(final field in [k,'m$k','e$k','note$k','changed$k','extra$k','notes$k']){f.v.remove(field);if(f.controllers[field]!=null)f.controllers[field]!.text='';} }
     });
     try {
       final data=await s.read(start:d,end:d);
@@ -361,7 +361,7 @@ void attendance(BuildContext c, Session s, {String? worker,String? date,RowData?
     final rows=<RowData>[];
     for(final w in people){
       final k=w['id'] as String; final state=f.v[k],old=existing[k];
-      if(!attendanceMarks.contains(state)||old!=null&&f.v['changed$k']!=true&&f.n('m$k')==old['minutes']&&f.n('e$k')==old['overtime']&&f.text('note$k')==(old['note']??''))continue;
+      if((w['start']!=null&&f.date.compareTo(w['start'])<0)||!attendanceMarks.contains(state)||old!=null&&f.v['changed$k']!=true&&f.n('m$k')==old['minutes']&&f.n('e$k')==old['overtime']&&f.text('note$k')==(old['note']??''))continue;
       final terms=effective(w['rates'],f.date);
       if(terms==null)throw 'لا توجد شروط أجر سارية للعامل ${w['name']} في هذا التاريخ';
       final regular=f.n('m$k'),extra=f.n('e$k');
@@ -415,6 +415,7 @@ void attendance(BuildContext c, Session s, {String? worker,String? date,RowData?
   },(f){
     if(loading||loadError!=null||snapshot==null)throw 'انتظر تحميل اليوميات';
     if(f.date.compareTo(s.today)>0)throw 'اختر اليوم أو تاريخاً سابقاً';
+    if(missing(f).isNotEmpty)throw 'لم تسجّل '+missing(f).join('، ');
     final list=changes(f);
     if(list.isEmpty)throw missing(f).isNotEmpty?'لم تسجّل ${missing(f).join('، ')}':'جميع اليوميات محفوظة لهذا التاريخ';
     return {'rows':list};

@@ -1,5 +1,6 @@
 import {
   check,
+  Invalid,
   date,
   days,
   id,
@@ -56,7 +57,7 @@ export function apply(db, user, q) {
     group = id();
   const meta = { project: p?.id, date: d, actor, created: now, version };
   const result = { id: group, version };
-  db.audit.push({ ...meta, id: group, action, reason: str(a.reason) });
+  db.audit.push({ ...meta, id: group, action, reason: str(a.reason), ...(!user.worker && typeof a.worker === "string" && p?.members.includes(a.worker) ? { worker: a.worker } : {}) });
   const events = () => db.entries.filter((e) => e.project === p.id && !e.void);
   const get = (k, kind) => {
     check(!events().some((e) => e.reverse === k), "تم عكس السند");
@@ -414,7 +415,15 @@ export function apply(db, user, q) {
       for (const row of a.rows) {
         const day = date(row.date ?? d);
         check(day <= today() || row.state.startsWith("إجازة"));
-        attendance(row, day);
+        try {
+          attendance(row, day);
+        } catch (e) {
+          if (e instanceof Invalid) {
+            const name = db.workers.find((w) => w.id === row.worker)?.name;
+            throw new Invalid(name ? name + " — " + e.message : e.message);
+          }
+          throw e;
+        }
       }
       break;
     case "createWorkBatch":

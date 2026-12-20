@@ -149,7 +149,7 @@ class Draft {
       if (d != null && c.mounted) { put(k, iso(d)); after?.call(); }
     },
     image: 'spiral_calendar',
-    end: Text(isolate(v[k] ?? date)),
+    end: Text(isolate(dateDisplay(v[k] ?? date))),
   );
   Widget location([String k = 'location']) => const SizedBox.shrink();
   /* Legacy locations are retained in historical records.
@@ -352,7 +352,7 @@ Future<RowData?> edit(
               pending = null;
               await s.retry();
             }
-            error = e is String ? e : 'راجع البيانات المطلوبة';
+            error = e is String ? e : 'تعذّر إكمال العملية. تحقق من البيانات وأعد المحاولة';
           } finally {
             if (ctx.mounted) set(() => busy = false);
           }

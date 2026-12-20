@@ -40,7 +40,11 @@ class StatementProvider : ContentProvider() {
 
 open class SijilActivity : FlutterActivity() {
     private var effects:SijilEffects?=null
-    override fun onResume(){super.onResume();SijilRuntime.visible=true}
+    override fun onResume(){super.onResume();SijilRuntime.visible=true;SijilRuntime.enableLive(this)}
+    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        if(requestCode==822)SijilRuntime.enableLive(this)
+    }
     override fun onPause(){SijilRuntime.visible=false;super.onPause()}
     override fun onDestroy(){effects?.release();super.onDestroy()}
 
@@ -56,6 +60,13 @@ open class SijilActivity : FlutterActivity() {
               "clearSession"->{SijilRuntime.clear(this);result.success(null)}
               "sound"->{effects?.play(call.arguments as String);result.success(null)}
               "observe"->{SijilRuntime.observe(this,org.json.JSONObject(call.arguments as String));result.success(null)}
+              "enableLiveSync"->{
+                if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+                  requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),822)
+                  result.error("permission","اسمح بالإشعارات ثم اضغط مرة أخرى",null)
+                }else{SijilRuntime.setLive(this,true);result.success(null)}
+              }
+              "stopLiveSync"->{SijilRuntime.setLive(this,false);result.success(null)}
               "notificationsPermission"->{
                 if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
                   requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),822)

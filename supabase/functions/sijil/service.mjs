@@ -22,6 +22,10 @@ export function status(u) {
 }
 // The adapter serializes each transaction. Only authentication failures that
 // consume a rate-limit attempt return normally instead of rolling back.
+async function loginTokens(store, user, password) {
+  const result = await store.verify(user, password, true);
+  return typeof result === "string" ? { token: result } : result ?? {};
+}
 export async function serve(store, q) {
   check(q && typeof q === "object");
   const a = q.args ?? {},
@@ -38,7 +42,7 @@ export async function serve(store, q) {
       await store.save(u);
       return { error: wrong };
     };
-    let token;
+    let token, refreshToken;
     if (q.role !== (u.worker ? "worker" : "manager") && u.activation)
       return { error: wrong };
     if (u.activation) {
@@ -52,10 +56,10 @@ export async function serve(store, q) {
       await store.password(u, a.next);
       delete u.activation;
       u.sessions = [];
-      token = await store.verify(u, a.next);
+      ({ token, refreshToken } = await loginTokens(store, u, a.next));
     } else {
       if (op !== "login") return fail();
-      token = await store.verify(u, a.password);
+      ({ token, refreshToken } = await loginTokens(store, u, a.password));
     }
     if (!token) return fail();
     if (q.role !== (u.worker ? "worker" : "manager"))
@@ -68,13 +72,36 @@ export async function serve(store, q) {
         digest: hash(token),
         session: store.sessionId?.(token),
         expires: Date.now() + 8 * 3600000,
+        ...(q.remember === true && refreshToken ? { refresh: hash(refreshToken), renewableUntil: Date.now() + 30 * 86400000 } : {}),
       },
     ];
     u.attempts = 0;
     await store.save(u);
-    return { token, username: u.name };
+    return { token, username: u.name, ...(q.remember === true && refreshToken ? { refreshToken } : {}) };
   }
   const u = await store.find(normalize(q.username));
+  if (op === "renew" || (op === "logout" && q.refreshToken)) {
+    check(u && !u.disabled && !u.activation && typeof q.refreshToken === "string", expired);
+    const digest = hash(q.refreshToken);
+    const previous = (u.sessions ?? []).find((s) => s.refresh === digest || s.previousRefresh === digest);
+    check(previous, expired);
+    if (op === "logout") {
+      u.sessions = u.sessions.filter((s) => s !== previous);
+      await store.save(u);
+      return {};
+    }
+    check(previous.renewableUntil > Date.now() && store.renew, expired);
+    const tokens = await store.renew(u, q.refreshToken);
+    check(tokens?.token && tokens.refreshToken && (!previous.session || store.sessionId?.(tokens.token) === previous.session), expired);
+    Object.assign(previous, {
+      digest: hash(tokens.token), session: store.sessionId?.(tokens.token),
+      expires: Date.now() + 8 * 3600000,
+      previousRefresh: digest, refresh: hash(tokens.refreshToken),
+      renewableUntil: Date.now() + 30 * 86400000,
+    });
+    await store.save(u);
+    return { token: tokens.token, refreshToken: tokens.refreshToken, username: u.name };
+  }
   check(
     u &&
       !u.disabled &&

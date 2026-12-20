@@ -27,6 +27,14 @@ import java.util.Calendar
 import java.util.TimeZone
 import java.text.SimpleDateFormat
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -37,6 +45,7 @@ internal object SijilRuntime {
     private const val channel = "sijil_updates_v2"
     private const val alias = "sijil_session_v2"
     @Volatile var visible = false
+    private val polling = AtomicBoolean(false)
     private fun prefs(c: Context) = c.getSharedPreferences("sijil_private", Context.MODE_PRIVATE)
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
@@ -56,20 +65,21 @@ internal object SijilRuntime {
         }catch(_:Exception){clear(c);null}
     }
     @Synchronized fun save(c:Context, text:String) {
-        val old=load(c)?.let{runCatching{JSONObject(it).getJSONObject("credentials").optString("username")}.getOrNull()}
+        val old=load(c)?.let{runCatching{JSONObject(it).getJSONObject("auth").optString("username")}.getOrNull()}
         val next=JSONObject(text)
-        val name=next.getJSONObject("credentials").optString("username")
+        val name=next.getJSONObject("auth").optString("username")
         val cipher=Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE,key())
         val stored=Base64.encodeToString(cipher.iv,Base64.NO_WRAP)+":"+Base64.encodeToString(cipher.doFinal(text.toByteArray(Charsets.UTF_8)),Base64.NO_WRAP)
         val editor=prefs(c).edit().putString("session",stored)
         if(old!=name)editor.remove("observed")
         check(editor.commit())
-        if(!next.optBoolean("manager"))schedule(c)
+        if(!next.optBoolean("manager")){schedule(c);enableLive(c)}
     }
     @Synchronized fun clear(c:Context) {
         prefs(c).edit().clear().commit()
         runCatching{KeyStore.getInstance("AndroidKeyStore").apply{load(null)}.deleteEntry(alias)}
+        c.stopService(Intent(c,SijilLiveSync::class.java))
         c.getSystemService(JobScheduler::class.java).cancel(jobId)
         c.getSystemService(NotificationManager::class.java).cancelAll()
     }
@@ -103,7 +113,7 @@ internal object SijilRuntime {
         }
         val profile=JSONObject().put("name",w.optString("name")).put("profile",w.optJSONObject("profile")?:JSONObject())
         val events=w.optJSONArray("activity")?:org.json.JSONArray()
-        val value=JSONObject().put("name",profile.toString()).put("balance",w.optLong("balance"))
+        val value=JSONObject().put("name",profile.toString()).put("balance",w.optLong("totalBalance",w.optLong("balance")))
             .put("latest",newest?.optString("id")?:"").put("latestVersion",newest?.optLong("version")?:0)
             .put("requests",data.optJSONArray("requests")?:org.json.JSONArray()).put("events",events).toString()
         val signature=MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it)}
@@ -113,7 +123,7 @@ internal object SijilRuntime {
         if(old==null||old.optString("project")!=project||old.optString("signature")==signature)return
         if(version<=old.optLong("version"))return
         val title=when(newest?.optString("kind")){
-            "payment"-> if(newest!!.optLong("version")>old.optLong("version"))"وصلتك دفعة جديدة" else "تم تحديث حسابك"
+            "payment"-> if(newest!!.optLong("version")>old.optLong("version"))(if(newest!!.optString("type")=="سلفة")"تم تسجيل سلفة في حسابك" else "وصلتك دفعة جديدة") else "تم تحديث حسابك"
             "attendance"-> if(newest!!.optLong("version")>old.optLong("version"))"تم تسجيل أو تحديث يوميتك" else "تم تحديث حسابك"
             else->"تم تحديث حسابك"
         }
@@ -131,7 +141,25 @@ internal object SijilRuntime {
         if(Build.VERSION.SDK_INT<26) b.setSound(Uri.parse("android.resource://${c.packageName}/"+c.resources.getIdentifier("notification","raw",c.packageName)))
         c.getSystemService(NotificationManager::class.java).notify(id,b.build())
     }
+    fun setLive(c:Context,enabled:Boolean) {
+        prefs(c).edit().putBoolean("live_enabled",enabled).apply()
+        if(enabled)enableLive(c)else c.stopService(Intent(c,SijilLiveSync::class.java))
+    }
+    fun enableLive(c:Context) {
+        if(!prefs(c).getBoolean("live_enabled",true))return
+        val session=load(c)?.let{runCatching{JSONObject(it)}.getOrNull()}?:return
+        if(session.optBoolean("manager"))return
+        if(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return
+        // Android requires an explicit visible activity for starting a data-sync service.
+        if(!visible)return
+        val intent=Intent(c,SijilLiveSync::class.java)
+        runCatching{if(Build.VERSION.SDK_INT>=26)c.startForegroundService(intent)else c.startService(intent)}
+    }
     fun poll(c:Context) {
+        if(visible||!polling.compareAndSet(false,true))return
+        try { pollOnce(c) } finally { polling.set(false) }
+    }
+    private fun pollOnce(c:Context) {
         if(visible)return
         val initial=load(c)?:return
         val s=JSONObject(initial)
@@ -153,12 +181,25 @@ internal object SijilRuntime {
         cal.set(Calendar.DAY_OF_MONTH,1);cal.add(Calendar.MONTH,-11)
         val start=format.format(cal.time)
         fun read():JSONObject = call(JSONObject(s.getJSONObject("auth").toString()).put("action","read").put("project",s.optString("project")).put("from",start).put("to",now))
-        var result=read()
+        val old=prefs(c).getString("observed",null)?.let{runCatching{JSONObject(it)}.getOrNull()}
+        val version=call(JSONObject(s.getJSONObject("auth").toString()).put("action","version"))
+        if(old!=null&&old.optString("project")==s.optString("project")&&version.has("version")&&version.optLong("version")==old.optLong("version"))return
+        var result=if(version.has("error"))version else read()
         if(result.optString("error").startsWith("انتهت الجلسة")&&!visible&&load(c)==initial){
-            val login=call(JSONObject().put("action","login").put("role","worker").put("args",s.getJSONObject("credentials")))
-            if(!login.has("token"))return // Revoked accounts never receive new data.
-            if(visible||load(c)!=initial)return
-            s.put("auth",login);save(c,s.toString());result=read()
+            val refresh=s.optString("refreshToken")
+            if(refresh.isEmpty())return
+            val login=call(JSONObject().put("action","renew").put("username",s.getJSONObject("auth").optString("username")).put("refreshToken",refresh))
+            if(!login.has("token")){
+                if(login.optString("error").startsWith("انتهت الجلسة")&&load(c)==initial)clear(c)
+                return
+            }
+            synchronized(this) {
+                if(load(c)!=initial)return
+                s.put("refreshToken",login.getString("refreshToken"));login.remove("refreshToken")
+                s.put("auth",login);save(c,s.toString())
+            }
+            if(visible)return
+            result=read()
         }
         if(!visible&&load(c)==s.toString()&&!result.has("error"))observe(c,result)
     }
@@ -170,6 +211,74 @@ class SijilSyncJob:JobService(){
         return true
     }
     override fun onStopJob(params:JobParameters):Boolean{thread?.interrupt();return true}
+}
+
+// The worker explicitly starts live sync from More. Android displays a quiet
+// ongoing notification and can stop the service due to its data-sync limits.
+class SijilLiveSync:Service(){
+    private val executor=Executors.newSingleThreadScheduledExecutor()
+    private val client=OkHttpClient.Builder().pingInterval(25,TimeUnit.SECONDS).build()
+    @Volatile private var socket:WebSocket?=null
+    @Volatile private var token=""
+    @Volatile private var started=false
+    private var ref=0
+    private val syncChannel="sijil_live_sync"
+    override fun onBind(intent:Intent?)=null
+    override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
+        if(intent?.action=="stop"){SijilRuntime.setLive(this,false);stopSelf();return START_NOT_STICKY}
+        val nm=getSystemService(NotificationManager::class.java)
+        if(Build.VERSION.SDK_INT>=26)nm.createNotificationChannel(NotificationChannel(syncChannel,"متابعة تحديثات سجل",NotificationManager.IMPORTANCE_LOW))
+        val stop=PendingIntent.getService(this,1,Intent(this,SijilLiveSync::class.java).setAction("stop"),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val b=if(Build.VERSION.SDK_INT>=26)Notification.Builder(this,syncChannel)else Notification.Builder(this)
+        b.setSmallIcon(applicationInfo.icon).setContentTitle("متابعة تحديثات حسابك").setContentText("سجل يتابع التغييرات عبر الإنترنت")
+            .setOngoing(true).setVisibility(Notification.VISIBILITY_PRIVATE).addAction(Notification.Action.Builder(applicationInfo.icon,"إيقاف",stop).build())
+        try { startForeground(8002,b.build()) }catch(_:Exception){stopSelf();return START_NOT_STICKY}
+        if(!started){
+            started=true
+            executor.scheduleWithFixedDelay({runCatching{tick()}},0,12,TimeUnit.SECONDS)
+            executor.scheduleWithFixedDelay({runCatching{send(socket,"phoenix","heartbeat",JSONObject())}},25,25,TimeUnit.SECONDS)
+        }
+        return START_NOT_STICKY
+    }
+    private fun send(ws:WebSocket?,topic:String,event:String,payload:JSONObject){
+        if(ws!=null)synchronized(this){ws.send(JSONObject().put("topic",topic).put("event",event).put("payload",payload).put("ref",(++ref).toString()).toString())}
+    }
+    private fun tick(){
+        val saved=SijilRuntime.load(this)?.let{JSONObject(it)}
+        if(saved==null||saved.optBoolean("manager")){stopSelf();return}
+        if(SijilRuntime.visible){socket?.cancel();socket=null;return}
+        SijilRuntime.poll(this)
+        val current=SijilRuntime.load(this)?.let{JSONObject(it)}?:return
+        val auth=current.getJSONObject("auth")
+        val access=auth.optString("token")
+        if(socket!=null&&access==token)return
+        socket?.cancel();socket=null;token=access
+        val base=current.optString("url")
+        if(!base.startsWith("https://")||access.isEmpty())return
+        val u=Uri.parse(base).buildUpon().scheme("wss").path("/realtime/v1/websocket").clearQuery()
+            .appendQueryParameter("apikey",current.optString("key")).appendQueryParameter("vsn","1.0.0").build()
+        val request=Request.Builder().url(u.toString()).build()
+        socket=client.newWebSocket(request,object:WebSocketListener(){
+            override fun onOpen(webSocket:WebSocket,response:Response){
+                val changes=org.json.JSONArray().put(JSONObject().put("event","*").put("schema","public").put("table","sijil_changes"))
+                val config=JSONObject().put("broadcast",JSONObject().put("ack",false).put("self",false)).put("presence",JSONObject().put("key","")).put("postgres_changes",changes)
+                send(webSocket,"realtime:sijil","phx_join",JSONObject().put("config",config).put("access_token",access))
+            }
+            override fun onMessage(webSocket:WebSocket,text:String){
+                val m=runCatching{JSONObject(text)}.getOrNull()?:return
+                when(m.optString("event")){
+                    "postgres_changes"->runCatching{executor.execute{runCatching{SijilRuntime.poll(this@SijilLiveSync)}}}
+                    "phx_error","phx_close"->close(webSocket)
+                    else->if(m.optJSONObject("payload")?.optString("status")=="error")close(webSocket)
+                }
+            }
+            private fun close(ws:WebSocket){if(socket===ws)socket=null;ws.cancel()}
+            override fun onFailure(webSocket:WebSocket,t:Throwable,response:Response?){close(webSocket)}
+            override fun onClosed(webSocket:WebSocket,code:Int,reason:String){close(webSocket)}
+        })
+    }
+    override fun onTimeout(startId:Int,fgsType:Int){stopSelf()}
+    override fun onDestroy(){socket?.cancel();socket=null;executor.shutdownNow();client.dispatcher.executorService.shutdown();client.connectionPool.evictAll();super.onDestroy()}
 }
 
 internal class SijilEffects(private val c:Context){

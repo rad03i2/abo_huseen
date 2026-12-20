@@ -83,6 +83,7 @@ jobs:
           channel: stable
       - run: |
           npm ci --omit=dev
+          node --test tests/session-renew.test.mjs
           flutter pub get --enforce-lockfile
           status=0
           for dir in packages/data apps/manager apps/worker; do

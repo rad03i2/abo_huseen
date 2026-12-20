@@ -32,7 +32,7 @@ export function view(db, user, q = {}, full = false) {
           id: p.id,
           name: p.name,
           currency: p.currency,
-          options: p.options.filter((x) => x !== "leave"),
+          options: (p.options ?? []).filter((x) => x !== "leave"),
           arabic: p.arabic,
         }
       : p,
@@ -48,7 +48,7 @@ export function view(db, user, q = {}, full = false) {
         a.version - b.version ||
         a.order - b.order,
     );
-  out.availableMonths = [...new Set(entries.map((e) => e.date.slice(0, 7) + "-01"))].sort().reverse();
+  if (!self) out.availableMonths = [...new Set(entries.map((e) => e.date.slice(0, 7) + "-01"))].sort().reverse();
   const related = new Map();
   for (const e of entries) {
     if (!related.has(e.worker)) related.set(e.worker, []);
@@ -123,6 +123,8 @@ export function view(db, user, q = {}, full = false) {
             schedules: (w.schedules ?? []).filter((v) => v.project === p.id),
           },
           activity: db.audit.filter((e) => e.project === p.id && (e.worker === self || e.after?.id === self)).slice(-30).map(({id, version, action}) => ({id, version, action})),
+          totalBalance: totals(rows, now, now).balance,
+          todayPayments: totals(rows, now, now).received,
           start: w.start,
           day: day && sanitize(day),
           upcoming: upcoming.map(sanitize),

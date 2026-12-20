@@ -71,7 +71,8 @@ class AndroidSessionVault implements SessionVault {
 class Session extends ChangeNotifier {
   Session(this.manager, {Transport? api,SessionVault? vault}) : api=api??Api(),vault=vault??(demo?null:AndroidSessionVault());
   final SessionVault? vault;
-  RowData credentials={},homeData={};
+  RowData homeData={};
+  String? refreshToken;
   bool restoring=false,_restoreRunning=false,_restored=false,_disposed=false, _homeBusy=false;
   Future<bool>? _renewal;
   int periodChoice=0;
@@ -82,21 +83,37 @@ class Session extends ChangeNotifier {
   void _tell() { if(!_disposed)notifyListeners(); }
   Future<void> _persist() async {
     if(vault==null)return;
-    await vault!.save({'auth':auth,'credentials':credentials,'project':project['id'],'url':url,'key':publish,'manager':manager});
+    await vault!.save({'auth':auth,'refreshToken':refreshToken,'project':project['id'],'url':url,'key':publish,'manager':manager});
   }
   Future<void> restore() async {
     if(vault==null || _restoreRunning || _restored)return;
+    final epoch=generation;
     _restoreRunning=true;restoring=true;_tell();
     try {
       final saved=await vault!.load();
+      if(epoch!=generation||_disposed)return;
       if(saved==null){_restored=true;return;}
       auth=(saved['auth'] as Map?)?.cast<String,dynamic>()??{};
-      credentials=(saved['credentials'] as Map?)?.cast<String,dynamic>()??{};
+      refreshToken=saved['refreshToken'] as String?;
       if(auth.isEmpty){_restored=true;return;}
+      // Upgrade the earlier encrypted password-based vault once; thereafter
+      // store only the revocable rotating session credentials.
+      if(refreshToken==null && saved['credentials'] is Map) {
+        final old=(saved['credentials'] as Map).cast<String,dynamic>();
+        final result=await api.send({'action':'login','role':manager?'manager':'worker','remember':true,'args':old});
+        if(epoch!=generation||_disposed)return;
+        if(result['token']==null || result['refreshToken']==null){if(result['error']==null||result['error']?.toString().contains('اسم المستخدم')==true){clear();return;}throw disconnected;}
+        refreshToken=result.remove('refreshToken') as String;
+        auth=result;
+        await _persist();
+      }
       await refresh(start:baghdad,end:baghdad,projectId:saved['project']);
-      _restored=true;_start();
+      if(epoch!=generation||_disposed)return;
+      _restored=true;await _persist();_start();
+      if(!demo)unawaited(runtime.invokeMethod<void>('notificationsPermission').catchError((_){}));
     } catch(e) {
-      if(e==disconnected){offline=true;return;}
+      if(epoch!=generation||_disposed)return;
+      if(e==disconnected || !e.toString().startsWith('انتهت الجلسة')){offline=true;return;}
       if(active)clear();
       _restored=true;
     } finally {
@@ -106,10 +123,26 @@ class Session extends ChangeNotifier {
   Future<bool> _renew() => _renewal??=_renewNow().whenComplete(()=>_renewal=null);
   Future<bool> _renewNow() async {
     final n=generation;
-    if(credentials['username']==null||credentials['password']==null)return false;
-    final result=await api.send({'role':manager?'manager':'worker','action':'login','args':credentials});
+    if(vault!=null) {
+      final latest=await vault!.load();
+      if(n!=generation||_disposed)return false;
+      if(latest?['auth']?['username']==auth['username'] &&
+          latest?['refreshToken']!=null && latest?['refreshToken']!=refreshToken){
+        auth=(latest!['auth'] as Map).cast<String,dynamic>();
+        refreshToken=latest['refreshToken'] as String;
+        heartbeat?.cancel(); final old=channel; channel=null; unawaited(old?.close());
+        unawaited(subscribe());
+        return true;
+      }
+    }
+    if(refreshToken==null)return false;
+    final result=await api.send({'action':'renew','username':auth['username'],'refreshToken':refreshToken});
     if(n!=generation||_disposed)return false;
-    if(result['token']==null){clear();return false;}
+    if(result['token']==null){
+      if(result['error']?.toString().startsWith('انتهت الجلسة')==true){clear();return false;}
+      throw disconnected;
+    }
+    refreshToken=result.remove('refreshToken') as String?;
     auth=result;
     heartbeat?.cancel();final old=channel;channel=null;unawaited(old?.close());
     try{await _persist();}catch(_){}
@@ -273,11 +306,12 @@ class Session extends ChangeNotifier {
     final r = await call({
       'role': manager ? 'manager' : 'worker',
       'action': next == null ? 'login' : 'activate',
+      'remember': vault != null,
       'args': {'username': name, 'password': password, 'next': next},
     });
     if (r['activate'] == true) return false;
+    refreshToken=r.remove('refreshToken') as String?;
     auth = r;
-    credentials={'username':r['username']??name.trim().toLowerCase(),'password':next??password};
     try {
       await _persist();
       await refresh(start:baghdad,end:baghdad);
@@ -317,7 +351,7 @@ class Session extends ChangeNotifier {
     final previousProject=project['id'];
     if(previousProject!=r['project']?['id'])homeData={};
     data = r;
-    if(previousProject!=project['id'] && vault!=null && credentials.isNotEmpty && _restored) unawaited(_persist().catchError((_){}));
+    if(previousProject!=project['id'] && vault!=null && auth.isNotEmpty && _restored) unawaited(_persist().catchError((_){}));
     if(!manager && homeData.isEmpty && r['to']==r['today'])homeData=r;
     if(!manager)unawaited(refreshHome());else if(r['availableMonths'] is List){
       availableMonths..clear()..addAll((r['availableMonths'] as List).cast<String>());
@@ -328,6 +362,7 @@ class Session extends ChangeNotifier {
   }
 
   Future<void> retry() async {
+    if(restoring && data.isEmpty){await restore();return;}
     try {
       await refresh();
     } catch (_) {}
@@ -383,7 +418,7 @@ class Session extends ChangeNotifier {
     generation++;
     reads++;
     auth = {};
-    credentials={};homeData={};availableMonths.clear();_monthProject=null;_monthVersion=null;restoring=false;_restored=true;
+    refreshToken=null;homeData={};availableMonths.clear();_monthProject=null;_monthVersion=null;restoring=false;_restored=true;
     if(vault!=null)unawaited(vault!.wipe().catchError((_){}));
     data = {};
     hidden = offline = locked = false;
@@ -393,7 +428,7 @@ class Session extends ChangeNotifier {
   void logout() {
     unawaited(
       api
-          .send({...auth, 'action': 'logout'})
+          .send({...auth, 'action': 'logout', if(refreshToken!=null) 'refreshToken':refreshToken})
           .catchError((_) => <String, dynamic>{}),
     );
     clear();

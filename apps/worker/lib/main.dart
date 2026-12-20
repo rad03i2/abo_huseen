@@ -74,17 +74,11 @@ class _WorkerHome extends State<WorkerHome> {
       s,
       'طلب ${types[type]}',
       {
-        'leave': 'requestLeave',
         'advance': 'requestAdvance',
         'correction': 'requestCorrection',
       }[type]!,
       (f) => [
         if (type == 'advance') f.input('amount', 'مبلغ السلفة', money: true),
-        if (type == 'leave') ...[
-          f.day('date', 'أول يوم'),
-          f.day('end', 'آخر يوم'),
-          f.toggle('paid', 'مدفوعة'),
-        ],
         if (e != null) strong("${entryName(e, personal: true)} • ${e['date']}"),
         f.input(
           'note',
@@ -92,9 +86,8 @@ class _WorkerHome extends State<WorkerHome> {
         ),
       ],
       (f) => {...f.v, 'entry': e?['id']},
-      initial: {'end': s.today},
       review: (f) =>
-          "طلب ${types[type]} • ${type == 'advance' ? s.cash(f.n('amount')) : f.date} ${type == 'leave' ? f.text('end') : ''}\n${f.text('note')}\nيبقى الطلب قيد المراجعة",
+          "طلب ${types[type]} • ${type == 'advance' ? s.cash(f.n('amount')) : f.date}\n${f.text('note')}\nيبقى الطلب قيد المراجعة",
       save: 'مراجعة وإرسال',
     );
   }
@@ -108,7 +101,6 @@ class _WorkerHome extends State<WorkerHome> {
           'طلب ${t.value}',
           {
             'advance': 'money_bag',
-            'leave': 'spiral_calendar',
             'correction': 'receipt',
           }[t.key]!,
           'للمراجعة من المدير',
@@ -120,7 +112,7 @@ class _WorkerHome extends State<WorkerHome> {
     if (s.workers.isEmpty)
       return Scaffold(body: SafeArea(child: button('تسجيل الخروج', s.logout)));
     final h=homeWorker;
-    final int b = h['balance'];
+    final int b = h['totalBalance'] ?? h['balance'];
     final d = h['day'];
     return shell(c, s, tab, go, quick, switch (tab) {
       0 => [
@@ -138,7 +130,7 @@ class _WorkerHome extends State<WorkerHome> {
           b,
           [
             ('أجر اليوم', d?['amount'] ?? 0),
-            ('دفعات اليوم', rows(h['history']).where((e)=>e['date']==s.today&&e['kind']=='payment').fold<int>(0,(a,e)=>a-(e['amount'] as int))),
+            ('دفعات اليوم', h['todayPayments'] ?? rows(h['history']).where((e)=>e['date']==s.today&&e['kind']=='payment').fold<int>(0,(a,e)=>a-(e['amount'] as int))),
           ],
           'تفاصيل حسابي',
           () => go(3),
@@ -203,6 +195,15 @@ class _WorkerHome extends State<WorkerHome> {
           ]),
           small,
         ],
+        if(!demo) panel([
+          section('الإشعارات',image:'alarm_clock'),
+          sub('شغّل المتابعة بالخلفية حتى يصلك تحديث حسابك عند توفر الإنترنت. قد يوقف Android المتابعة حسب البطارية.'),
+          button('تشغيل متابعة الإشعارات',() async {
+            try {await runtime.invokeMethod<void>('enableLiveSync');if(c.mounted)message(c,'تم طلب تشغيل المتابعة • راجع إشعار النظام');}
+            catch(_){if(c.mounted)message(c,'راجع إذن الإشعارات وحاول مجدداً');}
+          }),
+          link('إيقاف المتابعة المستمرة',() async {await runtime.invokeMethod<void>('stopLiveSync');if(c.mounted)message(c,'تم إيقاف المتابعة المستمرة');}),
+        ]),
         ...account(c, s),
       ],
     });
