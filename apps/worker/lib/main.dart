@@ -152,7 +152,7 @@ class _WorkerHome extends State<WorkerHome> {
             strong('بعد ما تسجّلت يوميتك'),
             sub('تظهر هنا بعد تسجيل المدير لها.'),
           ] else ...[
-            strong(d['state']),
+            strong(dayState(d['state'])),
             if (d['minutes'] > 0)
               sub(
                 "عادي ${clock(d['minutes'])} • إضافي ${clock(d['overtime'])}",
@@ -230,7 +230,7 @@ class _WorkerHome extends State<WorkerHome> {
       for (final day in between(s.from, s.to))
         Builder(
           builder: (x) {
-            final e = days.where((r) => r['date'] == day && !r['state'].toString().startsWith('إجازة')).firstOrNull;
+            final e = days.where((r) => r['date'] == day).firstOrNull;
             if (![
               true,
               (e?['minutes'] ?? 0) > 0,
@@ -244,7 +244,7 @@ class _WorkerHome extends State<WorkerHome> {
               child: panel([
                 strong(dailyDate(day)),
                 if (e != null)
-                  movement(c, s, e, tap: () => openDay(c, e))
+                  movement(c, s, e, tap: () => openDay(c, e), showDate:false)
                 else
                   sub('غير مسجّل'),
               ]),

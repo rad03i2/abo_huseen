@@ -95,6 +95,7 @@ Widget movement(
   RowData e, {
   VoidCallback? tap,
   bool showName = false,
+  bool showDate = true,
 }) {
   final w = find(s.workers, e['worker']);
   final name = entryName(e, personal: !s.manager);
@@ -114,7 +115,7 @@ Widget movement(
               "${showName && w != null ? w['name'] + ' • ' : ''}$name",
               style: font(15, FontWeight.w600),
             ),
-            sub(dailyDate(e['date'])),
+            if(showDate) sub(dailyDate(e['date'])),
             if (e['kind'] == 'attendance' && e['minutes'] > 0)
               sub(
                 '${clock(e['minutes'])} عادي • ${clock(e['overtime'])} إضافي',

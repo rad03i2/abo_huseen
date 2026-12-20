@@ -29,8 +29,8 @@ List<Widget> teamPage(
   return [
     title('العمال'),
     Row(children:[
-      actionCard('إضافة عامل',Icons.person_add_alt_1,()=>newWorker(c,s)),
-      actionCard('يوميات العمال',Icons.calendar_month,()=>attendance(c,s)),
+      actionCard('إضافة عامل','identification_card',()=>newWorker(c,s)),
+      actionCard('يوميات العمال','spiral_calendar',()=>attendance(c,s)),
     ]),
     periods(c,s),
     sub('${active(s).length} نشط • رصيد هذا المشروع'),
@@ -62,9 +62,9 @@ Widget person(BuildContext c, Session s, RowData w) {
   return Padding(padding:const EdgeInsets.only(bottom:10),child:InkWell(
     onTap:()=>profile(c,s,w['id']),borderRadius:radius(24),
     child:panel([
-      workerIdentity(w,trailing:const Icon(Icons.chevron_left,color:muted)),
+      workerIdentity(w,trailing:const Icon(FluentIcons.chevron_left_24_regular,color:muted)),
       const Divider(),
-      pair(badge(w['day']?['state'] ?? 'غير مسجّل',w['day']==null?amber:teal),
+      pair(badge(dayState(w['day']?['state']),w['day']==null?amber:teal),
         Column(crossAxisAlignment:CrossAxisAlignment.end,children:[
           sub(b<0?'عليه سلفة':b==0?'الحساب متوازن':'باقي له'),
           Text(s.cash(b.abs()),style:font(19,FontWeight.w700,b<0?amber:green)),
@@ -156,9 +156,9 @@ void profile(BuildContext c, Session s, String id, [int tab = 0]) {
         hint: w['pending'] > 0 ? 'غير مكتمل' : null,
       ),
       Row(children:[
-        actionCard('سجّل يومية',Icons.edit_calendar,()=>attendance(x,s,worker:id)),
-        actionCard('ادفع',Icons.payments_outlined,()=>payment(x,s,worker:id),color:green),
-        actionCard('سلفة',Icons.account_balance_wallet_outlined,()=>payment(x,s,worker:id,advance:true),color:amber),
+        actionCard('سجّل يومية','clipboard',()=>attendance(x,s,worker:id)),
+        actionCard('ادفع','money_bag',()=>payment(x,s,worker:id),color:green),
+        actionCard('سلفة','receipt',()=>payment(x,s,worker:id,advance:true),color:amber),
       ]),
       periods(x,s),
       choices(['اليوميات','الحساب','الإعدادات'],tab,(i)=>set(()=>tab=i)),
@@ -438,7 +438,7 @@ void attendanceSaved(BuildContext c, Session s,List<RowData> people,String day){
       if(!snap.hasData)return const LinearProgressIndicator();
       final workers=rows(snap.data!['workers']);
       return Column(children:[for(final w in people)Padding(padding:const EdgeInsets.only(bottom:9),child:panel([
-        workerIdentity(w,trailing:badge(rows(find(workers,w['id'])?['history']).where((e)=>e['kind']=='attendance'&&e['date']==day).firstOrNull?['state']??'غير مسجل')),
+        workerIdentity(w,trailing:badge(dayState(rows(find(workers,w['id'])?['history']).where((e)=>e['kind']=='attendance'&&e['date']==day).firstOrNull?['state']))),
         for(final e in rows(find(workers,w['id'])?['history']).where((e)=>e['kind']=='attendance'&&e['date']==day))
           movement(x,s,e,tap:()=>inspect(x,s,e)),
       ]))]);
@@ -563,14 +563,14 @@ class _WeekGrid extends State<WeekGrid> {
                     ? '—'
                     : e['state'] == 'ساعات'
                     ? clock(e['minutes'])
-                    : symbols[marks.indexOf(e['state'])],
+                    : attendanceMarks.contains(e['state']) && marks.contains(e['state']) ? symbols[marks.indexOf(e['state'])] : 'سابق',
                 () => e == null
                     ? attendance(c, s, date: d, worker: w['id'])
                     : inspect(c, s, e),
                 width: dayWidth,
                 today: d == s.today,
                 semantics:
-                    "${w['name']} ${pretty(d)} ${e?['state'] ?? 'غير مسجل'} إضافي ${e?['overtime'] ?? 0} دقيقة",
+                    "${w['name']} ${pretty(d)} ${dayState(e?['state'])} إضافي ${e?['overtime'] ?? 0} دقيقة",
               );
             }
 

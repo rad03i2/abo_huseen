@@ -8,7 +8,7 @@ List<Widget> categories(BuildContext c, Session s, bool period) {
           final v = period ? r['recent'] : r;
           return Padding(padding: const EdgeInsets.only(bottom:10),child:InkWell(
             borderRadius:radius(18),onTap:()=>jobs(c,s,i),child:panel([
-              Row(children:[art(icons[i],46),const SizedBox(width:12),Expanded(child:strong(cats[i])),const Icon(Icons.chevron_left,color:muted)]),
+              Row(children:[art(icons[i],46),const SizedBox(width:12),Expanded(child:strong(cats[i])),const Icon(FluentIcons.chevron_left_24_regular,color:muted)]),
               small,
               Row(children:[
                 Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[sub('المنجز'),title("${v['qty']}")])),

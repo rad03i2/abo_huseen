@@ -195,16 +195,16 @@ Widget choices(List<String> names, int current, ValueChanged<int> change) =>
 
 Widget workerAvatar(RowData w, [double size = 52]) {
   final colors = [const Color(0xffe1f0ed), const Color(0xfff9ead8), const Color(0xffe8eafd), const Color(0xffe0edf7)];
-  final images = [Icons.engineering,Icons.engineering_outlined,Icons.person,Icons.person_outline];
+  final images = [FluentIcons.person_24_filled,FluentIcons.person_24_regular,FluentIcons.person_24_filled,FluentIcons.person_24_regular];
   final id = (w['id'] ?? w['name'] ?? '').toString();
   final index = id.codeUnits.fold<int>(0, (a,b)=>a+b) % colors.length;
   return Container(width:size,height:size,decoration:BoxDecoration(color:colors[index],borderRadius:radius(size*.32)),
-    child: Center(child: Icon(images[index],size:size*.73,color:const Color(0xff315c65))));
+    child: Stack(alignment:Alignment.center,children:[Icon(images[index],size:size*.68,color:const Color(0xff315c65)), if(index<2) Positioned(top:1,right:2,child:art('rescue_workers_helmet',size*.46))]));
 }
-Widget actionCard(String label, IconData icon, VoidCallback run, {Color color = teal}) => Expanded(
+Widget actionCard(String label, String image, VoidCallback run, {Color color = teal}) => Expanded(
   child: Padding(padding: const EdgeInsets.all(3), child: Material(color: color.withValues(alpha:.07),borderRadius:radius(16),
     child: InkWell(borderRadius:radius(16),onTap:run,child: Padding(padding: const EdgeInsets.symmetric(vertical:14,horizontal:3),
-      child: Column(children:[Icon(icon,color:color,size:24),small,Text(label,textAlign:TextAlign.center,style:font(13,FontWeight.w600,color))]))))));
+      child: Column(children:[art(image,28),small,Text(label,textAlign:TextAlign.center,style:font(13,FontWeight.w600,color))]))))));
 Widget workerIdentity(RowData w, {Widget? trailing}) => Row(children: [
   workerAvatar(w,64), const SizedBox(width:12), Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
     strong(w['name']), if(w['specialty']?.isNotEmpty==true) sub(w['specialty']),
@@ -739,3 +739,5 @@ Widget periods(BuildContext c, Session s) {
     } catch(e){if(c.mounted) message(c,'تعذر تحديث الفترة، جرّب مجدداً');}
   });
 }
+
+String dayState(dynamic state) => state==null ? 'غير مسجّل' : state.toString().startsWith('إجازة') ? 'يومية سابقة' : state.toString();
