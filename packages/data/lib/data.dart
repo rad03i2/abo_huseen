@@ -75,6 +75,8 @@ class Session extends ChangeNotifier {
   String? refreshToken;
   bool restoring=false,_restoreRunning=false,_restored=false,_disposed=false, _homeBusy=false;
   Future<bool>? _renewal;
+  bool _paused = false, _polling = false;
+  int _refreshInFlight = 0;
   int periodChoice=0;
   final Set<String> availableMonths={};
   String? _monthProject;
@@ -150,26 +152,31 @@ class Session extends ChangeNotifier {
     return true;
   }
   void _start(){
-    timer?.cancel();unawaited(subscribe());
+    timer?.cancel();
+    if (_disposed || _paused || !active) return;
+    unawaited(subscribe());
     timer=Timer.periodic(const Duration(seconds:12),(_)async{
-      if(!active)return;
+      if(!active||_paused||_disposed||_polling||_refreshInFlight>0)return;
+      _polling=true;
+      final epoch=generation;
       unawaited(subscribe());
       try{
         final x=await call({'action':'version'});
-        if(offline||x['version']!=data['version']||today!=baghdad)await refresh();
+        if(_disposed||_paused||epoch!=generation||_refreshInFlight>0)return;
+        if(offline||x['version']!=data['version']||today!=baghdad)await retry();
         else if(!manager&&homeData.isEmpty)await refreshHome();
-      }catch(_){}
+      }catch(_){}finally{_polling=false;}
     });
   }
   Future<void> refreshHome() async {
-    if(manager||_homeBusy||!active)return;
+    if(manager||_homeBusy||!active||_paused||_disposed)return;
     final n=generation,id=project['id'];
     if(id==null)return;
     _homeBusy=true;
     try{
       final now=today;
       final result=await read(start:month(now,-11),end:now,projectId:id);
-      if(n!=generation||id!=project['id']||_disposed)return;
+      if(n!=generation||id!=project['id']||_disposed||_paused)return;
       homeData=result;_tell();
       if(!demo)unawaited(runtime.invokeMethod<void>('observe',jsonEncode(result)).catchError((_){}));
     }catch(_){}finally{_homeBusy=false;}
@@ -211,7 +218,7 @@ class Session extends ChangeNotifier {
   WebSocket? channel;
   bool connecting = false;
   Future<void> subscribe() async {
-    if (demo || connecting || channel != null || !active) return;
+    if (demo || connecting || channel != null || !active || _paused || _disposed) return;
     final epoch = generation;
     connecting = true;
     try {
@@ -221,7 +228,7 @@ class Session extends ChangeNotifier {
         queryParameters: {'apikey': publish, 'vsn': '1.0.0'},
       );
       final socket = await WebSocket.connect(uri.toString());
-      if (epoch != generation || !active) {
+      if (epoch != generation || !active || _paused || _disposed) {
         await socket.close();
         return;
       }
@@ -240,12 +247,12 @@ class Session extends ChangeNotifier {
           heartbeat?.cancel();
           channel = null;
         }
-        unawaited(socket.close());
+        unawaited(socket.close().then<void>((_) {}, onError: (_) {}));
       }
 
       socket.listen(
         (raw) {
-          if (epoch != generation || locked) return;
+          if (epoch != generation || locked || _paused || _disposed) return;
           try {
             final msg = jsonDecode(raw);
             if (msg['event'] == 'postgres_changes') unawaited(retry());
@@ -272,8 +279,10 @@ class Session extends ChangeNotifier {
         'access_token': auth['token'],
       });
       heartbeat = Timer.periodic(const Duration(seconds: 25), (_) {
-        if (socket.readyState == WebSocket.open)
-          send('phoenix', 'heartbeat', {});
+        try {
+          if (socket.readyState == WebSocket.open && !_paused)
+            send('phoenix', 'heartbeat', {});
+        } catch (_) { stop(); }
       });
     } catch (_) {
       /* Polling remains available if the channel is unavailable. */
@@ -289,7 +298,7 @@ class Session extends ChangeNotifier {
       if(n==generation && active && r['error']?.toString().startsWith('انتهت الجلسة')==true && await _renew()){r=await api.send({...auth,...q});}
       if (n != generation) throw 'انتهت الجلسة';
       if (r['error'] != null) {
-        if (r['error'].startsWith('انتهت الجلسة')) clear();
+        if (r['error'].toString().startsWith('انتهت الجلسة')) clear();
         throw r['error'];
       }
       return r;
@@ -341,13 +350,15 @@ class Session extends ChangeNotifier {
   });
   Future<void> refresh({String? start, String? end, String? projectId}) async {
     final serial = ++reads;
+    _refreshInFlight++;
+    try {
     final rollover = from == today && to == today && today != baghdad;
     final r = await read(
       start: start ?? (rollover ? baghdad : null),
       end: end ?? (rollover ? baghdad : null),
       projectId: projectId,
     );
-    if (serial != reads) return;
+    if (serial != reads || _disposed) return;
     final previousProject=project['id'];
     if(previousProject!=r['project']?['id'])homeData={};
     data = r;
@@ -359,10 +370,15 @@ class Session extends ChangeNotifier {
     updated = stamp(DateTime.now().toUtc().toIso8601String());
     offline = locked = false;
     _tell();
+    } finally { _refreshInFlight--; }
   }
 
   Future<void> retry() async {
+    if (_disposed || _paused) return;
     if(restoring && data.isEmpty){await restore();return;}
+    // A realtime burst or a timed poll must not replace a user-selected
+    // period/project that is still loading, or flood the network.
+    if (!active || _refreshInFlight > 0) return;
     try {
       await refresh();
     } catch (_) {}
@@ -408,7 +424,20 @@ class Session extends ChangeNotifier {
     _tell();
   }
 
-  void pause() { /* Keep the authenticated session while the app is backgrounded. */ }
+  void pause() {
+    // Android owns the worker background watcher; don't run a second Dart
+    // poller or keep the UI socket alive while the app is backgrounded.
+    _paused=true;
+    timer?.cancel();heartbeat?.cancel();
+    final old=channel;channel=null;
+    if(old!=null)unawaited(old.close().then<void>((_) {},onError:(_) {}));
+  }
+  void resume() {
+    if(_disposed)return;
+    _paused=false;
+    if(restoring){unawaited(restore());return;}
+    if(active){_start();unawaited(retry());}
+  }
 
   void clear() {
     timer?.cancel();

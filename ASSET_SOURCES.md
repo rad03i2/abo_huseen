@@ -32,3 +32,7 @@
 - [packages/design_system/assets/fonts/IBMPlexSansArabic-Regular.ttf](https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexsansarabic/IBMPlexSansArabic-Regular.ttf) • e779068718b9801b809605b2bf3067121cce524c
 - [packages/design_system/assets/fonts/IBMPlexSansArabic-SemiBold.ttf](https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexsansarabic/IBMPlexSansArabic-SemiBold.ttf) • f7a7fc87747a9ddabb3557d4a3f4140a7a1460b0
 - [packages/design_system/assets/fonts/OFL.txt](https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexsansarabic/OFL.txt) • c35c4c618fab33da8695177b3a6cefe0810b7b28
+## Original Sijil 1.1.2 3D illustrations
+- `engineer_1.png` through `engineer_8.png`: original AI-assisted 3D portraits produced for Sijil, with distinct hardhat/vest palettes, faces and stable code-based assignment. No real person's portrait or third-party icon was copied.
+- `rebar_footing.png`, `rebar_column.png`, `rebar_slab.png`: original AI-assisted isometric illustrations of steel reinforcement, used for footing, both column levels and both suspended slab levels. These are symbolic UI art, not construction details or engineered drawings. Visual reference for terminology: [Islamic University, Najaf, structural quantity lecture](https://iunajaf.edu.iq/Gradual/Publicationoflectures/uploadsPdf/Lecture%207.pdf%20-%202023.05.02%20-%2008.39.57pm.pdf), and [Structural Design I lecture notes](https://www.nist.org.in/img/CEN/4TH-SEMESTER/TH-1-STRUCTURAL-DESIGN-I.pdf).
+- Existing Fluent Emoji icons and original Taha WAV sounds remain as-is.

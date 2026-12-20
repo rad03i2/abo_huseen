@@ -36,3 +36,16 @@ The visual test navigates through both role interfaces, checks layout at widths 
   historical daily entries. Attendance validation names the affected worker.
 - Verify virtual and physical phone tests separately. Permanent signing still
   requires the existing repository signing secret and secure backup.
+
+## 1.1.2+4
+- Replaces global pointer-down sound with accepted-control feedback; Android
+  decor-view sound is disabled in the app only. Back/Home system gestures,
+  scrolling, disabled buttons and blank surfaces no longer invoke touch.wav.
+- Dispatches encrypted vault and notification-observation work off Android's
+  main thread; deduplicates foreground-service starts and foreground polling.
+- Fixes overlapping period refresh requests and guards async navigation errors.
+- Installer displays progress, prevents duplicate requests, resumes after
+  the installation-permission screen and verifies package/version/certificate/digest.
+- Eight matching 3D engineer portraits with stable code-based palettes, and
+  original footing, column cage and suspended slab rebar illustrations.
+- Android app IDs and release signing are unchanged; upgrade in place.

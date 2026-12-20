@@ -25,12 +25,13 @@ const bg = Color(0xfffafafb),
     amber = Color(0xff924c09),
     red = Color(0xffb4232c),
     edge = Color(0xff81858b);
+// The three illustrations correspond to reinforcement of the actual elements.
 const icons = [
-  'brick',
-  'classical_building',
-  'house',
-  'classical_building',
-  'house',
+  'rebar_footing',
+  'rebar_column',
+  'rebar_slab',
+  'rebar_column',
+  'rebar_slab',
 ];
 const gap = SizedBox(height: 16), small = SizedBox(height: 8);
 BorderRadius radius(double n) => BorderRadius.circular(n);
@@ -119,19 +120,27 @@ Widget panel(List<Widget> contents, {bool main = false}) => Container(
     children: contents,
   ),
 );
+/// Sound is emitted after a control accepts an activation, never on pointer
+/// down, scroll, background taps, or Android's Back/Home/navigation gestures.
+void playClick() => unawaited(
+  runtime.invokeMethod<void>('sound', 'touch').catchError((_) {}),
+);
+VoidCallback? clicked(VoidCallback? run) =>
+    run == null ? null : () { playClick(); run(); };
+
 Widget button(String name, VoidCallback? run, {bool outline = false}) => outline
     ? OutlinedButton(
-        onPressed: run,
+        onPressed: clicked(run),
         child: Text(name, textAlign: TextAlign.center),
       )
     : FilledButton(
-        onPressed: run,
+        onPressed: clicked(run),
         child: Text(name, textAlign: TextAlign.center),
       );
 Widget link(String s, VoidCallback run) =>
-    TextButton(onPressed: run, child: Text(s));
+    TextButton(onPressed: clicked(run), child: Text(s));
 Widget iconButton(String s, IconData icon, VoidCallback run) =>
-    IconButton(tooltip: s, onPressed: run, icon: Icon(icon));
+    IconButton(tooltip: s, onPressed: clicked(run), icon: Icon(icon));
 Widget tile(
   String name,
   VoidCallback run, {
@@ -139,7 +148,8 @@ Widget tile(
   String? detail,
   Widget? end,
 }) => InkWell(
-  onTap: run,
+  enableFeedback: false,
+  onTap: clicked(run),
   borderRadius: radius(16),
   child: Container(
     constraints: const BoxConstraints(minHeight: 58),
@@ -187,27 +197,36 @@ Widget choices(List<String> names, int current, ValueChanged<int> change) =>
             labelStyle: font(14, current == i ? FontWeight.w700 : FontWeight.w500, current == i ? teal : muted),
             side: BorderSide(color: current == i ? teal : line, width: current == i ? 2 : 1),
             shape: RoundedRectangleBorder(borderRadius: radius(14)),
-            onSelected: (_) => change(i),
+            onSelected: (_) { playClick(); change(i); },
           ),
         ),
       ]),
     );
 
+// The unique sequential worker code is returned to both apps. Use it for
+// stable portraits, independent of screen, name changes and list filtering.
+// A hashed ID fallback supports historical records that have no code.
+int workerPortraitNumber(RowData w) {
+  final code = (w['code'] ?? '').toString();
+  final numeric = int.tryParse(RegExp(r'[0-9]+$').firstMatch(code)?.group(0) ?? '');
+  if (numeric != null) return numeric;
+  return (w['id'] ?? w['name'] ?? '').toString().codeUnits.fold<int>(0, (a,b)=>(a*31+b)&0x7fffffff);
+}
+int workerPortraitIndex(RowData w) => workerPortraitNumber(w) % 8;
 Widget workerAvatar(RowData w, [double size = 52]) {
-  const colors = [Color(0xffe1f0ed), Color(0xfff9ead8), Color(0xffe8eafd), Color(0xffe0edf7), Color(0xffe8f0df)];
-  const inks = [Color(0xff176c64), Color(0xff915210), Color(0xff51469a), Color(0xff245b82), Color(0xff43652d)];
-  const portraits = [Icons.engineering_rounded, Icons.handyman_rounded, Icons.architecture_rounded, Icons.construction_rounded, Icons.person_rounded];
-  final id = (w['id'] ?? w['name'] ?? '').toString();
-  final index = id.codeUnits.fold<int>(0, (a,b)=>(a*31+b)&0x7fffffff) % colors.length;
-  return Container(width:size,height:size,decoration:BoxDecoration(color:colors[index],borderRadius:radius(size*.32)),
-    child: Stack(alignment:Alignment.center,children:[
-      Icon(portraits[index],size:size*.67,color:inks[index]),
-      if(index==4) Positioned(top:1,right:2,child:art('rescue_workers_helmet',size*.45)),
-    ]));
+  final number = workerPortraitNumber(w);
+  final index = workerPortraitIndex(w);
+  // Separate rotations of the background keep subsequent sets distinguishable.
+  final hue = (number * 137.508) % 360;
+  final background = HSLColor.fromAHSL(1, hue, .43, .92).toColor();
+  return Container(width:size,height:size,
+    decoration:BoxDecoration(color:background,borderRadius:radius(size*.31),border:Border.all(color:line)),
+    alignment:Alignment.center,
+    child:art('engineer_${index+1}', size*.96));
 }
 Widget actionCard(String label, String image, VoidCallback run, {Color color = teal}) => Expanded(
   child: Padding(padding: const EdgeInsets.all(3), child: Material(color: color.withValues(alpha:.07),borderRadius:radius(16),
-    child: InkWell(borderRadius:radius(16),onTap:run,child: Padding(padding: const EdgeInsets.symmetric(vertical:14,horizontal:3),
+    child: InkWell(borderRadius:radius(16),enableFeedback:false,onTap:clicked(run),child: Padding(padding: const EdgeInsets.symmetric(vertical:14,horizontal:3),
       child: Column(children:[art(image,28),small,Text(label,textAlign:TextAlign.center,style:font(13,FontWeight.w600,color))]))))));
 Widget workerIdentity(RowData w, {Widget? trailing}) => Row(children: [
   workerAvatar(w,64), const SizedBox(width:12), Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
@@ -255,6 +274,7 @@ ThemeData theme() {
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
+        enableFeedback: false,
         backgroundColor: const Color(0xff17181b),
         textStyle: font(16, FontWeight.w600).copyWith(fontFamily: family),
         minimumSize: const Size(48, 52),
@@ -263,6 +283,7 @@ ThemeData theme() {
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
+        enableFeedback: false,
         foregroundColor: ink,
         side: const BorderSide(color: edge),
         minimumSize: const Size(48, 52),
@@ -271,10 +292,12 @@ ThemeData theme() {
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
+        enableFeedback: false,
         minimumSize: const Size(48, 48),
         textStyle: font(15, FontWeight.w600).copyWith(fontFamily: family),
       ),
     ),
+    iconButtonTheme: const IconButtonThemeData(style: ButtonStyle(enableFeedback:false)),
     bottomSheetTheme: const BottomSheetThemeData(
       backgroundColor: Colors.white,
       shape: RoundedRectangleBorder(
@@ -302,8 +325,10 @@ class _App extends State<Sijil> with WidgetsBindingObserver {
     unawaited(s.restore());
   }
 
+  int _clearedGeneration = -1;
   void _clearShared() {
-    if (!s.active) {
+    if (!s.active && _clearedGeneration != s.generation) {
+      _clearedGeneration = s.generation;
       PaintingBinding.instance.imageCache.clear();
       unawaited(native.invokeMethod<void>('clear').catchError((_) {}));
     }
@@ -320,7 +345,7 @@ class _App extends State<Sijil> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) s.pause();
-    if (state == AppLifecycleState.resumed) { if(s.restoring) unawaited(s.restore()); else if(s.active) unawaited(s.retry()); }
+    if (state == AppLifecycleState.resumed) s.resume();
   }
 
   @override
@@ -333,7 +358,7 @@ class _App extends State<Sijil> with WidgetsBindingObserver {
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       debugShowCheckedModeBanner: false,
       theme: theme(),
-      builder: (c, w) => Listener(onPointerDown: (_) => s.effect('touch'), child: Stack(
+      builder: (c, w) => Stack(
         children: [
           ExcludeSemantics(excluding: s.locked, child: w!),
           if (s.locked)
@@ -352,7 +377,7 @@ class _App extends State<Sijil> with WidgetsBindingObserver {
               ),
             ),
         ],
-      )),
+      ),
       home: s.restoring && s.data.isEmpty ? Scaffold(body:SafeArea(child:Center(child:Column(mainAxisSize:MainAxisSize.min,children:[const CircularProgressIndicator(),gap,sub('استعادة تسجيل الدخول'), if(s.offline) button('إعادة المحاولة',s.restore),if(s.offline) link('تسجيل الخروج',s.logout)])))) : s.active && s.data.isNotEmpty
           ? Builder(builder: widget.screen)
           : Login(s),
@@ -479,7 +504,7 @@ Widget shell(
                             child: IconButton.filled(
                               style: IconButton.styleFrom(backgroundColor: ink),
                               tooltip: manager ? 'إضافة حركة' : 'إجراءات حسابي',
-                              onPressed: add,
+                              onPressed: clicked(add),
                               icon: Icon(
                                 canAdd
                                     ? FluentIcons.add_24_regular
@@ -494,7 +519,8 @@ Widget shell(
                         selected: i == tab,
                         button: true,
                         child: InkWell(
-                          onTap: () => change(i),
+                          enableFeedback: false,
+                          onTap: clicked(() => change(i)),
                           child: Container(
                             constraints: const BoxConstraints(minHeight: 72),
                             padding: const EdgeInsets.symmetric(vertical: 6),
@@ -695,15 +721,16 @@ Widget header(BuildContext c, Session s, String name) => Column(
     ),
     pair(
       InkWell(
-        onTap: () => menu(c, 'اختر المشروع', [
+        enableFeedback: false,
+        onTap: clicked(() => menu(c, 'اختر المشروع', [
           for (final p in rows(s.data['projects']))
             (
               p['name'] as String,
               'building_construction',
               p['archived'] == true ? 'مؤرشف' : '',
-              () => s.refresh(projectId: p['id']),
+              () async { try { await s.refresh(projectId: p['id']); } catch (_) { if (c.mounted) message(c, 'تعذر فتح المشروع، حاول مجدداً'); } },
             ),
-        ]),
+        ])),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: Row(
@@ -737,6 +764,7 @@ Widget periods(BuildContext c, Session s) {
       if(i<names.length-1){ s.periodChoice=-1; final d=earlier[i-3]; await s.refresh(start:d,end:shift(month(d,1),-1)); return; }
       final r=await showDateRangePicker(context:c,firstDate:DateTime(1900),lastDate:DateTime(2199));
       if(r!=null && c.mounted){
+        playClick();
         if(r.duration.inDays>366){message(c,'اختر سنة أو أقل');return;}
         s.periodChoice=-1; await s.refresh(start:iso(r.start),end:iso(r.end));
       }

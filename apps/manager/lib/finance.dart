@@ -99,6 +99,7 @@ List<Widget> moneyPage(
 void report(BuildContext c, Session s, [String? worker]) {
   page(c, 'حساب الشهر', (x, set) {
     final t = worker == null ? s.data['contract'] : find(s.workers, worker);
+    if (t == null) return [empty('لا توجد بيانات لهذه الفترة أو لهذا العامل')];
     return [
       strong(worker == null ? s.project['contractor'] : t['name']),
       periods(x, s),
@@ -111,9 +112,10 @@ void report(BuildContext c, Session s, [String? worker]) {
                   : i == 0
                   ? 'هذا الشهر'
                   : 'التالي',
-              () {
+              () async {
                 final d = month(i == 0 ? s.today : s.from, i);
-                s.refresh(start: d, end: shift(month(d, 1), -1));
+                try { await s.refresh(start: d, end: shift(month(d, 1), -1)); }
+                catch (_) { if (x.mounted) message(x,'تعذر تحديث الفترة، حاول مجدداً'); }
               },
             ),
         ],

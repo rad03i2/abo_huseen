@@ -119,7 +119,7 @@ List<Widget> home(BuildContext c, Session s, VoidCallback finance) {
     ]),
     gap,
     payroll(s),
-    panel([section('حساب الشهر',image:'clipboard'),button('عرض حساب الشهر',() async {await s.refresh(start:month(s.today),end:s.today);if(c.mounted)report(c,s);},outline:true)]),
+    panel([section('حساب الشهر',image:'clipboard'),button('عرض حساب الشهر',() async {try {await s.refresh(start:month(s.today),end:s.today);if(c.mounted)report(c,s);} catch (_) {if(c.mounted)message(c,'تعذر عرض حساب الشهر، حاول مجدداً');}},outline:true)]),
     section('آخر الحركات', action: link('عرض الكل', finance)),
     for (final e in rows(s.data['recent']).take(5))
       movement(c, s, e, showName: true, tap: () => inspect(c, s, e)),

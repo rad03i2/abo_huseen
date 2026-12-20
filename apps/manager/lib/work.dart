@@ -7,8 +7,8 @@ List<Widget> categories(BuildContext c, Session s, bool period) {
         builder: (ctx) {
           final v = period ? r['recent'] : r;
           return Padding(padding: const EdgeInsets.only(bottom:10),child:InkWell(
-            borderRadius:radius(18),onTap:()=>jobs(c,s,i),child:panel([
-              Row(children:[art(icons[i],46),const SizedBox(width:12),Expanded(child:strong(cats[i])),const Icon(FluentIcons.chevron_left_24_regular,color:muted)]),
+            borderRadius:radius(18),enableFeedback:false,onTap:clicked(()=>jobs(c,s,i)),child:panel([
+              Row(children:[art(icons[i],60),const SizedBox(width:12),Expanded(child:strong(cats[i])),const Icon(FluentIcons.chevron_left_24_regular,color:muted)]),
               small,
               Row(children:[
                 Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[sub('المنجز'),title("${v['qty']}")])),
@@ -54,6 +54,7 @@ void work(BuildContext c, Session s, {RowData? plan}) {
             'q$i',
             cats[i],
             "${rates.isEmpty ? '' : rates[i]['unit']} • ${s.cash(price)}",
+            image: icons[i],
           ),
           if (n > 0)
             sub(
@@ -124,7 +125,7 @@ void jobs(BuildContext c, Session s, [int? cat]) {
       ),
       if (v != null)
         panel([
-          strong(cats[cat!]),
+          section(cats[cat!],image:icons[cat!]),
           sub(
             "السابق ${v['qty'] - v['recent']['qty']} • الجديد ${v['recent']['qty']} • الكل ${v['qty']}",
           ),
@@ -144,6 +145,7 @@ void jobs(BuildContext c, Session s, [int? cat]) {
             '${cats[e['cat']]} • باقي ${e['left']}',
             () => work(x, s, plan: e),
             detail: 'تسجيل تنفيذ',
+            image: icons[e['cat']],
           ),
       ],
       section('الإنجازات لغاية ${s.to}'),

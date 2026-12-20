@@ -42,12 +42,13 @@ Future<void> pdf(
     final bytes = base64Decode(r['pdf']);
     if (!c.mounted) return;
     int index = 0;
+    Future<dynamic> preview = native.invokeMethod('page', {'data': bytes, 'index': index});
     page(
       c,
       'معاينة الكشف',
       (ctx, set) => [
         FutureBuilder<dynamic>(
-          future: native.invokeMethod('page', {'data': bytes, 'index': index}),
+          future: preview,
           builder: (ctx, x) {
             if (x.hasError)
               return sub('تعذّرت معاينة الملف على هذا الجهاز', red);
@@ -57,10 +58,10 @@ Future<void> pdf(
                 Image.memory(x.data['image']),
                 Wrap(
                   children: [
-                    if (index > 0) link('السابق', () => set(() => index--)),
+                    if (index > 0) link('السابق', () => set(() {index--;preview=native.invokeMethod('page', {'data':bytes,'index':index});})),
                     sub('${index + 1} / ${x.data['count']}'),
                     if (index + 1 < x.data['count'])
-                      link('التالي', () => set(() => index++)),
+                      link('التالي', () => set(() {index++;preview=native.invokeMethod('page', {'data':bytes,'index':index});})),
                   ],
                 ),
                 button('مشاركة الكشف', () async {
@@ -101,7 +102,8 @@ Widget movement(
   final name = entryName(e, personal: !s.manager);
   final int amount = e['value'] ?? e['amount'];
   return InkWell(
-    onTap: tap ?? () => details(c, s, e),
+    enableFeedback: false,
+    onTap: clicked(tap ?? () => details(c, s, e)),
     child: Container(
       padding: const EdgeInsets.symmetric(vertical: 12),
       decoration: const BoxDecoration(
@@ -153,7 +155,7 @@ void details(
     'تفاصيل الحركة',
     (x, _) => [
       panel([
-        section(entryName(e, personal: !s.manager), image: 'receipt'),
+        section(entryName(e, personal: !s.manager), image: (e['kind']=='work'||e['kind']=='plan') && e['cat'] is int && e['cat']>=0 && e['cat']<icons.length ? icons[e['cat']] : 'receipt'),
         sub("تاريخ الحركة • ${isolate(e['date'])}"),
         strong(
           e['pending'] == true

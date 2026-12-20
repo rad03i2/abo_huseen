@@ -8,7 +8,7 @@ void message(BuildContext c, String text, {VoidCallback? action}) =>
           content: Text(text),
           action: action == null
               ? null
-              : SnackBarAction(label: 'عرض الحركة', onPressed: action),
+              : SnackBarAction(label: 'عرض الحركة', onPressed: clicked(action)!),
         ),
       );
 Future<bool> confirm(
@@ -117,11 +117,14 @@ class Draft {
         DropdownButtonFormField<dynamic>(
           key: ValueKey('$k${v[k]}'),
           isExpanded: true,
+          enableFeedback: false,
+          onTap: playClick,
           initialValue: values.containsKey(v[k]) ? v[k] : null,
           items: values.entries
               .map((x) => DropdownMenuItem(value: x.key, child: Text(x.value)))
               .toList(),
           onChanged: (x) {
+            playClick();
             put(k, x);
             after?.call(x);
           },
@@ -135,7 +138,8 @@ class Draft {
     contentPadding: EdgeInsets.zero,
     title: Text(name),
     value: v[k] == true,
-    onChanged: (x) => put(k, x),
+    enableFeedback: false,
+    onChanged: (x) { playClick(); put(k, x); },
   );
   Widget day([String k = 'date', String name = 'التاريخ الفعلي', VoidCallback? after]) => tile(
     name,
@@ -146,7 +150,7 @@ class Draft {
         firstDate: DateTime(1900),
         lastDate: DateTime(2199),
       );
-      if (d != null && c.mounted) { put(k, iso(d)); after?.call(); }
+      if (d != null && c.mounted) { playClick(); put(k, iso(d)); after?.call(); }
     },
     image: 'spiral_calendar',
     end: Text(isolate(dateDisplay(v[k] ?? date))),
@@ -172,10 +176,10 @@ class Draft {
     ],
   );
   */
-  Widget counter(String k, String name, String unit) => Column(
+  Widget counter(String k, String name, String unit, {String? image}) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      strong(name),
+      if (image == null) strong(name) else section(name,image:image),
       sub(unit),
       Row(
         children: [
@@ -230,6 +234,7 @@ Future<RowData?> edit(
 }) async {
   final values = {'date': s.today, ...?initial};
   Draft? draft;
+  ModalRoute<dynamic>? sheetRoute;
   bool busy = false;
   String error = '';
   RowData? pending;
@@ -246,6 +251,7 @@ Future<RowData?> edit(
         : const AnimationStyle(duration: Duration(milliseconds: 240)),
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) {
+        sheetRoute ??= ModalRoute.of(ctx);
         final f = draft ??= Draft(ctx, s, values, set);
         Future<void> close() async {
           if (busy) return;
@@ -418,6 +424,15 @@ Future<RowData?> edit(
       },
     ),
   );
+  // A modal's pop future completes before its closing animation. Dispose
+  // editing controllers only after the route has left the overlay.
+  final closed = draft;
+  if (closed != null) {
+    unawaited((sheetRoute?.completed ?? Future<dynamic>.value()).then<void>((_) {
+      for (final controller in closed.controllers.values) { controller.dispose(); }
+      closed.controllers.clear();
+    }));
+  }
   if (result != null && c.mounted) {
     message(
       c,

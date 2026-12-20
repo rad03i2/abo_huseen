@@ -60,7 +60,7 @@ List<Widget> teamPage(
 Widget person(BuildContext c, Session s, RowData w) {
   final int b=w['balance'];
   return Padding(padding:const EdgeInsets.only(bottom:10),child:InkWell(
-    onTap:()=>profile(c,s,w['id']),borderRadius:radius(24),
+    enableFeedback:false,onTap:clicked(()=>profile(c,s,w['id'])),borderRadius:radius(24),
     child:panel([
       workerIdentity(w,trailing:const Icon(FluentIcons.chevron_left_24_regular,color:muted)),
       const Divider(),
@@ -141,7 +141,8 @@ void profile(BuildContext c, Session s, String id, [int tab = 0]) {
     return;
   }
   page(c, find(s.workers, id)!['name'], (x, set) {
-    final w = find(s.workers, id)!;
+    final w = find(s.workers, id);
+    if (w == null) return [empty('لم يعد هذا العامل متاحاً في المشروع المختار')];
     return [
       sub(w['access'] ?? ''),
       hero(
@@ -517,9 +518,10 @@ class _WeekGrid extends State<WeekGrid> {
       label: semantics,
       excludeSemantics: semantics != null,
       button: true,
-      onTap: run,
+      onTap: clicked(run),
       child: InkWell(
-        onTap: run,
+        enableFeedback:false,
+        onTap: clicked(run),
         child: Container(
           alignment: Alignment.center,
           width: width,

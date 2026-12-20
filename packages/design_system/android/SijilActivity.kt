@@ -40,33 +40,97 @@ class StatementProvider : ContentProvider() {
 
 open class SijilActivity : FlutterActivity() {
     private var effects:SijilEffects?=null
-    override fun onResume(){super.onResume();SijilRuntime.visible=true;SijilRuntime.enableLive(this)}
+    private data class Update(val url:String,val sha:String,val result:MethodChannel.Result)
+    private var update:Update?=null
+
+    // Flutter delegates SystemSound.click to decorView.playSoundEffect. Keep
+    // that view muted, without changing the device's system-wide sound settings.
+    private fun mutePlatformClick(){window.decorView.isSoundEffectsEnabled=false}
+    private fun queueLive(){val app=applicationContext;SijilRuntime.io.execute{runCatching{SijilRuntime.enableLive(app)}}}
+    override fun onResume(){super.onResume();mutePlatformClick();SijilRuntime.visible=true;queueLive()}
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
-        if(requestCode==822)SijilRuntime.enableLive(this)
+        if(requestCode==822)queueLive()
     }
-    override fun onPause(){SijilRuntime.visible=false;super.onPause()}
-    override fun onDestroy(){effects?.release();super.onDestroy()}
+    override fun onPause(){SijilRuntime.visible=false;effects?.stopTouch();super.onPause()}
+    override fun onWindowFocusChanged(hasFocus:Boolean){
+        super.onWindowFocusChanged(hasFocus)
+        mutePlatformClick()
+        if(!hasFocus)effects?.stopTouch()
+    }
+    override fun onDestroy(){effects?.release();effects=null;super.onDestroy()}
+
+    private fun background(result:MethodChannel.Result,work:()->Any?){
+        SijilRuntime.io.execute{
+            try{val value=work();runOnUiThread{result.success(value)}}
+            catch(_:Exception){runOnUiThread{result.error("runtime","تعذر إكمال العملية على هذا الجهاز",null)}}
+        }
+    }
+    private fun finishUpdate(request:Update,code:String?=null,message:String?=null){
+        if(update!==request)return
+        update=null
+        if(code==null)request.result.success(null)else request.result.error(code,message,null)
+    }
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode!=823)return
+        val request=update?:return
+        if(android.os.Build.VERSION.SDK_INT<26||packageManager.canRequestPackageInstalls()){
+            beginDownload(request)
+        }else finishUpdate(request,"permission","لم يُمنح إذن تثبيت التحديث. يمكنك المحاولة مرة أخرى.")
+    }
+    private fun beginDownload(request:Update){
+        val app=applicationContext
+        Thread{
+            try{
+                SijilUpdater.download(app,request.url,request.sha)
+                runOnUiThread{
+                    if(isFinishing||isDestroyed||!SijilRuntime.visible){
+                        finishUpdate(request,"install","ارجع إلى سجل واضغط تحديث التطبيق لتثبيته")
+                    }else try{
+                        val uri=Uri.parse("content://$packageName.updates/update.apk")
+                        val intent=Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        startActivity(intent)
+                        finishUpdate(request)
+                    }catch(_:Exception){finishUpdate(request,"install","تعذر فتح مثبت Android")}
+                }
+            }catch(_:Exception){runOnUiThread{finishUpdate(request,"verify","تعذر تنزيل التحديث أو التحقق من توقيعه، حاول مجدداً")}}
+        }.start()
+    }
+    @Suppress("DEPRECATION")
+    private fun requestUpdate(request:Update){
+        if(update!=null){request.result.error("busy","التحديث جارٍ بالفعل",null);return}
+        update=request
+        try{
+            if(android.os.Build.VERSION.SDK_INT>=26&&!packageManager.canRequestPackageInstalls()){
+                startActivityForResult(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:$packageName")),823)
+            }else beginDownload(request)
+        }catch(_:Exception){finishUpdate(request,"install","تعذر فتح إعدادات تثبيت التحديث")}
+    }
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
-        effects=SijilEffects(this)
-        SijilRuntime.channel(this)
+        effects=runCatching{SijilEffects(this)}.getOrNull()
+        mutePlatformClick()
+        val app=applicationContext
+        SijilRuntime.io.execute{runCatching{SijilRuntime.channel(app)}}
         MethodChannel(engine.dartExecutor.binaryMessenger,"iq.sijil/runtime").setMethodCallHandler { call,result ->
           try {
             when(call.method){
-              "loadSession"->result.success(SijilRuntime.load(this))
-              "saveSession"->{SijilRuntime.save(this,call.arguments as String);result.success(null)}
-              "clearSession"->{SijilRuntime.clear(this);result.success(null)}
+              "loadSession"->background(result){SijilRuntime.load(app)}
+              "saveSession"->{val value=call.arguments as String;background(result){SijilRuntime.save(app,value);null}}
+              "clearSession"->background(result){SijilRuntime.clear(app);null}
               "sound"->{effects?.play(call.arguments as String);result.success(null)}
-              "observe"->{SijilRuntime.observe(this,org.json.JSONObject(call.arguments as String));result.success(null)}
+              "observe"->{val value=call.arguments as String;background(result){SijilRuntime.observe(app,org.json.JSONObject(value));null}}
               "enableLiveSync"->{
                 if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
                   requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),822)
                   result.error("permission","اسمح بالإشعارات ثم اضغط مرة أخرى",null)
-                }else{SijilRuntime.setLive(this,true);result.success(null)}
+                }else{background(result){SijilRuntime.setLive(app,true);null}}
               }
-              "stopLiveSync"->{SijilRuntime.setLive(this,false);result.success(null)}
+              "stopLiveSync"->background(result){SijilRuntime.setLive(app,false);null}
               "notificationsPermission"->{
                 if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
                   requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),822)
@@ -76,26 +140,7 @@ open class SijilActivity : FlutterActivity() {
                 @Suppress("DEPRECATION") val info=packageManager.getPackageInfo(packageName,0)
                 result.success(mapOf("name" to info.versionName,"code" to if(android.os.Build.VERSION.SDK_INT>=28) info.longVersionCode else info.versionCode.toLong()))
               }
-              "installUpdate"->{
-                if(android.os.Build.VERSION.SDK_INT>=26&&!packageManager.canRequestPackageInstalls()){
-                  startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:$packageName")))
-                  result.error("permission","اسمح بتثبيت التحديثات من تطبيق سجل ثم أعد المحاولة",null)
-                }else{
-                  val url=call.argument<String>("url")!!
-                  val sha=call.argument<String>("sha")!!
-                  Thread{
-                    try{
-                      SijilUpdater.download(this,url,sha)
-                      runOnUiThread{
-                        try{
-                          startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://$packageName.updates/update.apk"),"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                          result.success(null)
-                        }catch(_:Exception){result.error("install","تعذر فتح مثبت Android",null)}
-                      }
-                    }catch(_:Exception){runOnUiThread{result.error("verify","تعذر تنزيل التحديث أو التحقق من توقيعه",null)}}
-                  }.start()
-                }
-              }
+              "installUpdate"->requestUpdate(Update(call.argument<String>("url")!!,call.argument<String>("sha")!!,result))
               else->result.notImplemented()
             }
           }catch(_:Exception){result.error("runtime","تعذر إكمال العملية على هذا الجهاز",null)}

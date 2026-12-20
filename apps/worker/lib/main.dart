@@ -15,7 +15,7 @@ class WorkerHome extends StatefulWidget {
 
 class _WorkerHome extends State<WorkerHome> {
   Session get s => widget.s;
-  RowData get w => s.workers.single;
+  RowData get w => s.workers.first;
   RowData get homeWorker => rows(s.homeData['workers']).firstOrNull ?? w;
   int tab = 0, filter = 0, cashTab = 3;
   bool monthly = false;
@@ -28,10 +28,10 @@ class _WorkerHome extends State<WorkerHome> {
 
   void range(String d) {
     final start = monthly ? month(d) : saturday(d);
-    s.refresh(
+    unawaited(s.refresh(
       start: start,
       end: monthly ? shift(month(start, 1), -1) : shift(start, 6),
-    );
+    ).catchError((_) { if (mounted) message(context,'تعذر تحديث اليومية، حاول مجدداً'); }));
   }
 
   void openDay(BuildContext c, RowData e) => details(
@@ -202,7 +202,7 @@ class _WorkerHome extends State<WorkerHome> {
             try {await runtime.invokeMethod<void>('enableLiveSync');if(c.mounted)message(c,'تم طلب تشغيل المتابعة • راجع إشعار النظام');}
             catch(_){if(c.mounted)message(c,'راجع إذن الإشعارات وحاول مجدداً');}
           }),
-          link('إيقاف المتابعة المستمرة',() async {await runtime.invokeMethod<void>('stopLiveSync');if(c.mounted)message(c,'تم إيقاف المتابعة المستمرة');}),
+          link('إيقاف المتابعة المستمرة',() async {try{await runtime.invokeMethod<void>('stopLiveSync');if(c.mounted)message(c,'تم إيقاف المتابعة المستمرة');}catch(_){if(c.mounted)message(c,'تعذر إيقاف المتابعة، حاول مجدداً');}}),
         ]),
         ...account(c, s),
       ],

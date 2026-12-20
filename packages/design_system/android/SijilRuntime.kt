@@ -46,6 +46,19 @@ internal object SijilRuntime {
     private const val alias = "sijil_session_v2"
     @Volatile var visible = false
     private val polling = AtomicBoolean(false)
+    // Keystore, durable preference writes and JSON observation never run on
+    // Flutter's UI thread. A single queue preserves vault operation ordering.
+    val io = Executors.newSingleThreadExecutor()
+    private val liveRequested = AtomicBoolean(false)
+    @Volatile private var liveForeground = false
+    fun liveStarted(){liveForeground=true}
+    fun liveEnded(){liveForeground=false;liveRequested.set(false)}
+    fun liveEnabled(c:Context)=prefs(c).getBoolean("live_enabled",true)
+    private fun stopLive(c:Context){
+        // Never cancel a just-requested foreground service before it calls
+        // startForeground. Its first tick sees the cleared/disabled session.
+        if(liveForeground) runCatching{c.stopService(Intent(c,SijilLiveSync::class.java))}
+    }
     private fun prefs(c: Context) = c.getSharedPreferences("sijil_private", Context.MODE_PRIVATE)
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
@@ -74,14 +87,14 @@ internal object SijilRuntime {
         val editor=prefs(c).edit().putString("session",stored)
         if(old!=name)editor.remove("observed")
         check(editor.commit())
-        if(!next.optBoolean("manager")){schedule(c);enableLive(c)}
+        if(!next.optBoolean("manager")){runCatching{schedule(c)};enableLive(c)}
     }
     @Synchronized fun clear(c:Context) {
         prefs(c).edit().clear().commit()
         runCatching{KeyStore.getInstance("AndroidKeyStore").apply{load(null)}.deleteEntry(alias)}
-        c.stopService(Intent(c,SijilLiveSync::class.java))
-        c.getSystemService(JobScheduler::class.java).cancel(jobId)
-        c.getSystemService(NotificationManager::class.java).cancelAll()
+        stopLive(c)
+        runCatching{c.getSystemService(JobScheduler::class.java).cancel(jobId)}
+        runCatching{c.getSystemService(NotificationManager::class.java).cancelAll()}
     }
     fun schedule(c:Context) {
         val j=c.getSystemService(JobScheduler::class.java)
@@ -143,7 +156,7 @@ internal object SijilRuntime {
     }
     fun setLive(c:Context,enabled:Boolean) {
         prefs(c).edit().putBoolean("live_enabled",enabled).apply()
-        if(enabled)enableLive(c)else c.stopService(Intent(c,SijilLiveSync::class.java))
+        if(enabled)enableLive(c)else stopLive(c)
     }
     fun enableLive(c:Context) {
         if(!prefs(c).getBoolean("live_enabled",true))return
@@ -152,8 +165,11 @@ internal object SijilRuntime {
         if(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return
         // Android requires an explicit visible activity for starting a data-sync service.
         if(!visible)return
-        val intent=Intent(c,SijilLiveSync::class.java)
-        runCatching{if(Build.VERSION.SDK_INT>=26)c.startForegroundService(intent)else c.startService(intent)}
+        if(!liveRequested.compareAndSet(false,true))return
+        val app=c.applicationContext
+        val intent=Intent(app,SijilLiveSync::class.java)
+        runCatching{if(Build.VERSION.SDK_INT>=26)app.startForegroundService(intent)else app.startService(intent)}
+            .onFailure{liveEnded()}
     }
     fun poll(c:Context) {
         if(visible||!polling.compareAndSet(false,true))return
@@ -232,7 +248,8 @@ class SijilLiveSync:Service(){
         val b=if(Build.VERSION.SDK_INT>=26)Notification.Builder(this,syncChannel)else Notification.Builder(this)
         b.setSmallIcon(applicationInfo.icon).setContentTitle("متابعة تحديثات حسابك").setContentText("سجل يتابع التغييرات عبر الإنترنت")
             .setOngoing(true).setVisibility(Notification.VISIBILITY_PRIVATE).addAction(Notification.Action.Builder(applicationInfo.icon,"إيقاف",stop).build())
-        try { startForeground(8002,b.build()) }catch(_:Exception){stopSelf();return START_NOT_STICKY}
+        try { startForeground(8002,b.build());SijilRuntime.liveStarted() }
+        catch(_:Exception){SijilRuntime.liveEnded();stopSelf();return START_NOT_STICKY}
         if(!started){
             started=true
             executor.scheduleWithFixedDelay({runCatching{tick()}},0,12,TimeUnit.SECONDS)
@@ -245,7 +262,7 @@ class SijilLiveSync:Service(){
     }
     private fun tick(){
         val saved=SijilRuntime.load(this)?.let{JSONObject(it)}
-        if(saved==null||saved.optBoolean("manager")){stopSelf();return}
+        if(saved==null||saved.optBoolean("manager")||!SijilRuntime.liveEnabled(this)){stopSelf();return}
         if(SijilRuntime.visible){socket?.cancel();socket=null;return}
         SijilRuntime.poll(this)
         val current=SijilRuntime.load(this)?.let{JSONObject(it)}?:return
@@ -277,8 +294,8 @@ class SijilLiveSync:Service(){
             override fun onClosed(webSocket:WebSocket,code:Int,reason:String){close(webSocket)}
         })
     }
-    override fun onTimeout(startId:Int,fgsType:Int){stopSelf()}
-    override fun onDestroy(){socket?.cancel();socket=null;executor.shutdownNow();client.dispatcher.executorService.shutdown();client.connectionPool.evictAll();super.onDestroy()}
+    override fun onTimeout(startId:Int,fgsType:Int){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()}
+    override fun onDestroy(){SijilRuntime.liveEnded();socket?.cancel();socket=null;executor.shutdownNow();client.dispatcher.executorService.shutdown();client.connectionPool.evictAll();super.onDestroy()}
 }
 
 internal class SijilEffects(private val c:Context){
@@ -286,20 +303,28 @@ internal class SijilEffects(private val c:Context){
     private val ids=mutableMapOf<String,Int>()
     private val loaded=mutableSetOf<Int>()
     private var last=0L
+    private var touchStream=0
+    private var released=false
     init{
-        pool.setOnLoadCompleteListener{_,id,status->if(status==0)loaded.add(id)}
+        pool.setOnLoadCompleteListener{_,id,status->if(status==0&&!released)loaded.add(id)}
         for(n in listOf("touch","payment_success","payment_failed","subscriber_added","notification")){
             val res=c.resources.getIdentifier(n,"raw",c.packageName);if(res!=0)ids[n]=pool.load(c,res,1)
         }
     }
     fun play(n:String){
         val now=android.os.SystemClock.elapsedRealtime()
-        if(n=="touch"&&now-last<65)return
+        if(released)return
+        if(n=="touch"&&(!SijilRuntime.visible||now-last<85))return
         if(n=="touch")last=now
         val id=ids[n]?:return
-        if(loaded.contains(id))pool.play(id,1f,1f,0,0,1f)
+        if(loaded.contains(id)) {
+            if(n=="touch"&&touchStream!=0)pool.stop(touchStream)
+            val stream=pool.play(id,1f,1f,0,0,1f)
+            if(n=="touch")touchStream=stream
+        }
     }
-    fun release(){pool.release()}
+    fun stopTouch(){if(!released&&touchStream!=0){pool.stop(touchStream);touchStream=0}}
+    fun release(){if(!released){released=true;pool.setOnLoadCompleteListener(null);pool.release()}}
 }
 
 // APKs are exposed only to Android's package installer through a temporary read grant.
@@ -320,7 +345,7 @@ class SijilUpdateProvider:ContentProvider(){
     }
 }
 internal object SijilUpdater {
-    fun download(c:Context,link:String,expected:String):File{
+    @Synchronized fun download(c:Context,link:String,expected:String):File{
         require(link.startsWith("https://github.com/rad03i2/abo_huseen/releases/download/"))
         val file=File(c.cacheDir,"sijil-update.apk")
         val tmp=File(c.cacheDir,"sijil-update.partial.apk")
@@ -345,8 +370,9 @@ internal object SijilUpdater {
             require(apk.packageName==c.packageName)
             @Suppress("DEPRECATION") val newer=if(Build.VERSION.SDK_INT>=28)apk.longVersionCode>current.longVersionCode else apk.versionCode>current.versionCode
             require(newer)
-            @Suppress("DEPRECATION") val sig=if(Build.VERSION.SDK_INT>=28) apk.signingInfo?.apkContentsSigners?.toSet()==current.signingInfo?.apkContentsSigners?.toSet() else apk.signatures?.toSet()==current.signatures?.toSet()
-            require(sig)
+            @Suppress("DEPRECATION") val nextSigners=if(Build.VERSION.SDK_INT>=28) apk.signingInfo?.apkContentsSigners?.toSet() else apk.signatures?.toSet()
+            @Suppress("DEPRECATION") val currentSigners=if(Build.VERSION.SDK_INT>=28) current.signingInfo?.apkContentsSigners?.toSet() else current.signatures?.toSet()
+            require(!nextSigners.isNullOrEmpty()&&nextSigners==currentSigners)
             if(file.exists())file.delete();require(tmp.renameTo(file));return file
         }finally{tmp.delete()}
     }
