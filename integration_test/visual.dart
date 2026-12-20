@@ -99,15 +99,20 @@ void visual(bool manager, Widget Function(Session) app) {
       await tap('تأكيد');
       await tap('العمال');
       await shot('team');
+      await tap('يوميات العمال');
+      await shot('attendance');
+      await t.tap(find.byTooltip('إغلاق'));
+      await t.pumpAndSettle();
       await tap('سجل الأسبوع');
       await shot('week');
       await tap('المالية');
       await shot('money');
     } else {
-      await tap('إجازاتي');
-      await shot('leave');
-      await t.tap(find.byTooltip('رجوع'));
+      expect(find.text('إجازاتي'), findsNothing);
+      await t.tap(find.byTooltip('إغلاق').hitTestable().first);
       await t.pumpAndSettle();
+      await tap('المزيد');
+      await shot('account');
       await tap('أموالي');
       await shot('statement');
       await tap('يومياتي');
@@ -116,3 +121,4 @@ void visual(bool manager, Widget Function(Session) app) {
     await t.pumpWidget(const SizedBox());
   });
 }
+
