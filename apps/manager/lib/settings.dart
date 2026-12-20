@@ -41,7 +41,6 @@ void setup(
         f.input('contractor', 'اسم المقاول'),
         f.options('label', 'تسمية الطرف', ['المقاول', 'صاحب العمل']),
         f.input('currency', 'العملة'),
-        f.input('locations', 'مواقع معتادة • افصل بفاصلة عربية'),
       ],
       if (!update) ...[
         f.day('date', price ? 'تاريخ النفاذ' : 'بداية التعامل'),
@@ -162,8 +161,8 @@ void requests(BuildContext c, Session s) => page(
   c,
   'طلبات العمال',
   (x, set) => [
-    if (rows(s.data['requests']).isEmpty) empty('لا طلبات'),
-    for (final r in rows(s.data['requests'])) ...[
+    if (rows(s.data['requests']).where((r)=>r['type']!='leave').isEmpty) empty('لا طلبات'),
+    for (final r in rows(s.data['requests']).where((r)=>r['type']!='leave')) ...[
       panel([
         strong(
           "${find(s.workers, r['worker'])?['name']} • ${types[r['type']]}",
@@ -190,7 +189,7 @@ void requests(BuildContext c, Session s) => page(
                     sub(entryName(r['source'])),
                     strong(s.cash(r['source']['amount'])),
                     if (r['source']['kind'] == 'attendance') ...[
-                      f.options('state', 'الحالة الصحيحة', marks),
+                      f.options('state', 'الحالة الصحيحة', attendanceMarks),
                       if (f.text('state') == 'ساعات')
                         f.input('minutes', 'الدقائق العادية', numeric: true),
                       f.input('overtime', 'دقائق الإضافي', numeric: true),
@@ -212,8 +211,6 @@ void requests(BuildContext c, Session s) => page(
               review: (f) => f.v['accept'] == true
                   ? r['type'] == 'correction'
                         ? 'تصحيح الحركة والرد على العامل • ${f.text('reply')}'
-                        : r['type'] == 'leave'
-                        ? 'قبول وتسجيل أيام الإجازة؟'
                         : 'موافقة إدارية فقط، تتطلب التسوية أو التسليم حركة مستقلة'
                   : 'رفض الطلب؟',
             ),
@@ -250,7 +247,6 @@ List<Widget> more(BuildContext c, Session s) => [
   section('إدارة الفريق', image: 'rescue_workers_helmet'),
   panel([
     tile('يوميات العمال', () => attendance(c, s)),
-    tile('تسجيل إجازة', () => leave(c, s)),
     tile(
       'طلبات العمال',
       () => requests(c, s),

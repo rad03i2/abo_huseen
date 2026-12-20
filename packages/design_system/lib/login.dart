@@ -172,6 +172,8 @@ class _Login extends State<Login> {
 }
 
 List<Widget> account(BuildContext c, Session s) => [
+  panel([tile('تحديث التطبيق',()=>checkUpdate(c,s),image:'open_file_folder',detail:'البحث عن أحدث إصدار على GitHub')]),
+  gap,
   section('الحساب', image: 'locked_with_key'),
   panel([
     sub(isolate(s.data['username'])),

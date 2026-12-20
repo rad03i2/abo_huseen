@@ -301,6 +301,7 @@ void payment(
   Session s, {
   String? worker,
   bool back = false,
+  bool advance = false,
   RowData? request,
 }) {
   if (s.workers.isEmpty) {
@@ -349,7 +350,7 @@ void payment(
       'worker': request?['worker'] ?? worker ?? s.workers.first['id'],
       'type': back
           ? 'رد سلفة'
-          : request != null
+          : request != null || advance
           ? 'سلفة'
           : 'أجر',
       'amount': request?['amount'],

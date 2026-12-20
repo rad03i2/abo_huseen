@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:domain/domain.dart';
 
 const mode = String.fromEnvironment('APP_MODE', defaultValue: 'DEMO');
@@ -53,8 +54,113 @@ class Api implements Transport {
   }
 }
 
+const runtime = MethodChannel('iq.sijil/runtime');
+abstract interface class SessionVault {
+  Future<RowData?> load();
+  Future<void> save(RowData data);
+  Future<void> wipe();
+}
+class AndroidSessionVault implements SessionVault {
+  @override Future<RowData?> load() async {
+    final value=await runtime.invokeMethod<String>('loadSession');
+    return value==null?null:jsonDecode(value) as RowData;
+  }
+  @override Future<void> save(RowData data) async { await runtime.invokeMethod('saveSession',jsonEncode(data)); }
+  @override Future<void> wipe() async { await runtime.invokeMethod('clearSession'); }
+}
 class Session extends ChangeNotifier {
-  Session(this.manager, {Transport? api}) : api = api ?? Api();
+  Session(this.manager, {Transport? api,SessionVault? vault}) : api=api??Api(),vault=vault??(demo?null:AndroidSessionVault());
+  final SessionVault? vault;
+  RowData credentials={},homeData={};
+  bool restoring=false,_restoreRunning=false,_restored=false,_disposed=false, _homeBusy=false;
+  Future<bool>? _renewal;
+  int periodChoice=0;
+  final Set<String> availableMonths={};
+  String? _monthProject;
+  int? _monthVersion;
+  void effect(String sound) { if(_disposed)return; unawaited(runtime.invokeMethod<void>('sound',sound).catchError((_){})); }
+  void _tell() { if(!_disposed)notifyListeners(); }
+  Future<void> _persist() async {
+    if(vault==null)return;
+    await vault!.save({'auth':auth,'credentials':credentials,'project':project['id'],'url':url,'key':publish,'manager':manager});
+  }
+  Future<void> restore() async {
+    if(vault==null || _restoreRunning || _restored)return;
+    _restoreRunning=true;restoring=true;_tell();
+    try {
+      final saved=await vault!.load();
+      if(saved==null){_restored=true;return;}
+      auth=(saved['auth'] as Map?)?.cast<String,dynamic>()??{};
+      credentials=(saved['credentials'] as Map?)?.cast<String,dynamic>()??{};
+      if(auth.isEmpty){_restored=true;return;}
+      await refresh(start:baghdad,end:baghdad,projectId:saved['project']);
+      _restored=true;_start();
+    } catch(e) {
+      if(e==disconnected){offline=true;return;}
+      if(active)clear();
+      _restored=true;
+    } finally {
+      _restoreRunning=false;restoring=!_restored;_tell();
+    }
+  }
+  Future<bool> _renew() => _renewal??=_renewNow().whenComplete(()=>_renewal=null);
+  Future<bool> _renewNow() async {
+    final n=generation;
+    if(credentials['username']==null||credentials['password']==null)return false;
+    final result=await api.send({'role':manager?'manager':'worker','action':'login','args':credentials});
+    if(n!=generation||_disposed)return false;
+    if(result['token']==null){clear();return false;}
+    auth=result;
+    heartbeat?.cancel();final old=channel;channel=null;unawaited(old?.close());
+    try{await _persist();}catch(_){}
+    unawaited(subscribe());
+    return true;
+  }
+  void _start(){
+    timer?.cancel();unawaited(subscribe());
+    timer=Timer.periodic(const Duration(seconds:12),(_)async{
+      if(!active)return;
+      unawaited(subscribe());
+      try{
+        final x=await call({'action':'version'});
+        if(offline||x['version']!=data['version']||today!=baghdad)await refresh();
+        else if(!manager&&homeData.isEmpty)await refreshHome();
+      }catch(_){}
+    });
+  }
+  Future<void> refreshHome() async {
+    if(manager||_homeBusy||!active)return;
+    final n=generation,id=project['id'];
+    if(id==null)return;
+    _homeBusy=true;
+    try{
+      final now=today;
+      final result=await read(start:month(now,-11),end:now,projectId:id);
+      if(n!=generation||id!=project['id']||_disposed)return;
+      homeData=result;_tell();
+      if(!demo)unawaited(runtime.invokeMethod<void>('observe',jsonEncode(result)).catchError((_){}));
+    }catch(_){}finally{_homeBusy=false;}
+  }
+  Future<void> _months() async {
+    if(!manager||!active||project['id']==null)return;
+    final id=project['id'],v=data['version'];
+    if(_monthProject==id&&_monthVersion==v)return;
+    if(_monthProject!=id)availableMonths.clear();
+    _monthProject=id;_monthVersion=v;
+    // Probe actual historical months. Never offer a month without a recorded movement.
+    final first=project['book']??project['start']??today;
+    final earliest=month(first is String?first:today);
+    final now=today,n=generation;
+    try{
+      for(var d=month(now,-1); d.compareTo(earliest)>=0;d=month(d,-1)){
+        if(n!=generation||project['id']!=id||_monthVersion!=v||_disposed)return;
+        final r=await read(start:d,end:shift(month(d,1),-1),projectId:id);
+        if(n!=generation||project['id']!=id||_monthVersion!=v||_disposed)return;
+        if(rows(r['recent']).isNotEmpty||rows(r['workers']).any((w)=>(w['count']??0)>0)||(r['contract']?['count']??0)>0){availableMonths.add(d);_tell();}
+        else if(availableMonths.remove(d))_tell();
+      }
+    }catch(_){if(_monthVersion==v)_monthVersion=null;}
+  }
   final bool manager;
   final Transport api;
   final navKey = Object();
@@ -109,7 +215,7 @@ class Session extends ChangeNotifier {
           if (epoch != generation || locked) return;
           try {
             final msg = jsonDecode(raw);
-            if (msg['event'] == 'postgres_changes') retry();
+            if (msg['event'] == 'postgres_changes') unawaited(retry());
             if (msg['event'] == 'phx_error' ||
                 msg['event'] == 'phx_close' ||
                 msg['payload']?['status'] == 'error')
@@ -146,7 +252,8 @@ class Session extends ChangeNotifier {
   Future<RowData> call(RowData q) async {
     final n = generation;
     try {
-      final r = await api.send({...auth, ...q});
+      var r = await api.send({...auth, ...q});
+      if(n==generation && active && r['error']?.toString().startsWith('انتهت الجلسة')==true && await _renew()){r=await api.send({...auth,...q});}
       if (n != generation) throw 'انتهت الجلسة';
       if (r['error'] != null) {
         if (r['error'].startsWith('انتهت الجلسة')) clear();
@@ -156,7 +263,7 @@ class Session extends ChangeNotifier {
     } catch (e) {
       if (n == generation && active && e == disconnected) {
         offline = true;
-        notifyListeners();
+        _tell();
       }
       rethrow;
     }
@@ -170,22 +277,19 @@ class Session extends ChangeNotifier {
     });
     if (r['activate'] == true) return false;
     auth = r;
+    credentials={'username':r['username']??name.trim().toLowerCase(),'password':next??password};
     try {
-      await refresh();
-    } catch (_) {
-      clear();
+      await _persist();
+      await refresh(start:baghdad,end:baghdad);
+      await _persist();
+      _restored=true;
+    } catch (e) {
+      if(e==disconnected){offline=true;restoring=true;_tell();}
+      else clear();
       rethrow;
     }
-    unawaited(subscribe());
-    timer = Timer.periodic(const Duration(seconds: 15), (_) async {
-      if (locked) return;
-      unawaited(subscribe());
-      try {
-        final x = await call({'action': 'version'});
-        if (offline || x['version'] != data['version'] || today != baghdad)
-          await refresh();
-      } catch (_) {}
-    });
+    _start();
+    if(!demo)unawaited(runtime.invokeMethod<void>('notificationsPermission').catchError((_){}));
     return true;
   }
 
@@ -210,10 +314,17 @@ class Session extends ChangeNotifier {
       projectId: projectId,
     );
     if (serial != reads) return;
+    final previousProject=project['id'];
+    if(previousProject!=r['project']?['id'])homeData={};
     data = r;
+    if(previousProject!=project['id'] && vault!=null && credentials.isNotEmpty && _restored) unawaited(_persist().catchError((_){}));
+    if(!manager && homeData.isEmpty && r['to']==r['today'])homeData=r;
+    if(!manager)unawaited(refreshHome());else if(r['availableMonths'] is List){
+      availableMonths..clear()..addAll((r['availableMonths'] as List).cast<String>());
+    }else if(!demo)unawaited(_months());
     updated = stamp(DateTime.now().toUtc().toIso8601String());
     offline = locked = false;
-    notifyListeners();
+    _tell();
   }
 
   Future<void> retry() async {
@@ -233,7 +344,7 @@ class Session extends ChangeNotifier {
       await refresh(projectId: result['project']);
     } catch (_) {
       offline = true;
-      notifyListeners();
+      _tell();
     }
     return result;
   }
@@ -259,15 +370,10 @@ class Session extends ChangeNotifier {
       : '${isolate(format(n, arabic: project['arabic'] == true))}${unit ? " ${project['currency']}" : ""}';
   void toggle() {
     hidden = !hidden;
-    notifyListeners();
+    _tell();
   }
 
-  void pause() {
-    if (active) {
-      locked = true;
-      notifyListeners();
-    }
-  }
+  void pause() { /* Keep the authenticated session while the app is backgrounded. */ }
 
   void clear() {
     timer?.cancel();
@@ -277,9 +383,11 @@ class Session extends ChangeNotifier {
     generation++;
     reads++;
     auth = {};
+    credentials={};homeData={};availableMonths.clear();_monthProject=null;_monthVersion=null;restoring=false;_restored=true;
+    if(vault!=null)unawaited(vault!.wipe().catchError((_){}));
     data = {};
     hidden = offline = locked = false;
-    notifyListeners();
+    _tell();
   }
 
   void logout() {
@@ -293,6 +401,7 @@ class Session extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed=true;generation++;reads++;
     timer?.cancel();
     heartbeat?.cancel();
     channel?.close();

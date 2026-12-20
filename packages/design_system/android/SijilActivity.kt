@@ -39,8 +39,57 @@ class StatementProvider : ContentProvider() {
 }
 
 open class SijilActivity : FlutterActivity() {
+    private var effects:SijilEffects?=null
+    override fun onResume(){super.onResume();SijilRuntime.visible=true}
+    override fun onPause(){SijilRuntime.visible=false;super.onPause()}
+    override fun onDestroy(){effects?.release();super.onDestroy()}
+
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        effects=SijilEffects(this)
+        SijilRuntime.channel(this)
+        MethodChannel(engine.dartExecutor.binaryMessenger,"iq.sijil/runtime").setMethodCallHandler { call,result ->
+          try {
+            when(call.method){
+              "loadSession"->result.success(SijilRuntime.load(this))
+              "saveSession"->{SijilRuntime.save(this,call.arguments as String);result.success(null)}
+              "clearSession"->{SijilRuntime.clear(this);result.success(null)}
+              "sound"->{effects?.play(call.arguments as String);result.success(null)}
+              "observe"->{SijilRuntime.observe(this,org.json.JSONObject(call.arguments as String));result.success(null)}
+              "notificationsPermission"->{
+                if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+                  requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),822)
+                result.success(null)
+              }
+              "version"->{
+                @Suppress("DEPRECATION") val info=packageManager.getPackageInfo(packageName,0)
+                result.success(mapOf("name" to info.versionName,"code" to if(android.os.Build.VERSION.SDK_INT>=28) info.longVersionCode else info.versionCode.toLong()))
+              }
+              "installUpdate"->{
+                if(android.os.Build.VERSION.SDK_INT>=26&&!packageManager.canRequestPackageInstalls()){
+                  startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:$packageName")))
+                  result.error("permission","اسمح بتثبيت التحديثات من تطبيق سجل ثم أعد المحاولة",null)
+                }else{
+                  val url=call.argument<String>("url")!!
+                  val sha=call.argument<String>("sha")!!
+                  Thread{
+                    try{
+                      SijilUpdater.download(this,url,sha)
+                      runOnUiThread{
+                        try{
+                          startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://$packageName.updates/update.apk"),"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                          result.success(null)
+                        }catch(_:Exception){result.error("install","تعذر فتح مثبت Android",null)}
+                      }
+                    }catch(_:Exception){runOnUiThread{result.error("verify","تعذر تنزيل التحديث أو التحقق من توقيعه",null)}}
+                  }.start()
+                }
+              }
+              else->result.notImplemented()
+            }
+          }catch(_:Exception){result.error("runtime","تعذر إكمال العملية على هذا الجهاز",null)}
+        }
+
         MethodChannel(engine.dartExecutor.binaryMessenger, "iq.sijil/share").setMethodCallHandler { call, result ->
             if (call.method == "page") {
                 Thread {

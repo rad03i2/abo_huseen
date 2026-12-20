@@ -8,6 +8,7 @@ plugins {
 
 android {
     sourceSets["main"].java.srcDir("../../../../packages/design_system/android")
+    sourceSets["main"].res.srcDir("../../../../packages/design_system/android/res")
     namespace = "iq.sijil.worker"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
@@ -35,11 +36,21 @@ android {
         versionName = flutter.versionName
     }
 
+    val releaseKeystore = System.getenv("SIJIL_KEYSTORE")
+    val releasePassword = System.getenv("SIJIL_KEY_PASSWORD")
+    signingConfigs {
+        if (releaseKeystore != null && releasePassword != null) {
+            create("sijilRelease") {
+                storeFile = file(releaseKeystore)
+                storePassword = releasePassword
+                keyAlias = "sijil"
+                keyPassword = releasePassword
+            }
+        }
+    }
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (releaseKeystore != null && releasePassword != null) "sijilRelease" else "debug")
         }
     }
 }

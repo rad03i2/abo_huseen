@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -12,6 +13,7 @@ export 'package:domain/domain.dart';
 part 'forms.dart';
 part 'statement.dart';
 part 'login.dart';
+part 'updates.dart';
 
 const bg = Color(0xfffafafb),
     ink = Color(0xff151619),
@@ -171,29 +173,43 @@ Widget empty(String s) => Padding(
   child: Column(children: [art('open_file_folder', 68), small, sub(s)]),
 );
 Widget choices(List<String> names, int current, ValueChanged<int> change) =>
-    Wrap(
-      spacing: 4,
-      children: [
-        for (int i = 0; i < names.length; i++)
-          TextButton(
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              backgroundColor: i == current ? soft : null,
-              foregroundColor: i == current ? ink : muted,
-              minimumSize: const Size(48, 42),
-            ),
-            onPressed: () => change(i),
-            child: Text(
-              names[i],
-              style: font(
-                14,
-                i == current ? FontWeight.w700 : FontWeight.w500,
-                i == current ? ink : muted,
-              ),
-            ),
+    SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(children: [
+        for (int i=0;i<names.length;i++) Padding(
+          padding: const EdgeInsetsDirectional.only(end: 6, bottom: 4, top: 4),
+          child: ChoiceChip(
+            label: Text(names[i]),
+            selected: current == i,
+            showCheckmark: false,
+            selectedColor: const Color(0xffe6f4f2),
+            backgroundColor: Colors.white,
+            labelStyle: font(14, current == i ? FontWeight.w700 : FontWeight.w500, current == i ? teal : muted),
+            side: BorderSide(color: current == i ? teal : line, width: current == i ? 2 : 1),
+            shape: RoundedRectangleBorder(borderRadius: radius(14)),
+            onSelected: (_) => change(i),
           ),
-      ],
+        ),
+      ]),
     );
+
+Widget workerAvatar(RowData w, [double size = 52]) {
+  final colors = [const Color(0xffe1f0ed), const Color(0xfff9ead8), const Color(0xffe8eafd), const Color(0xffe0edf7)];
+  final images = [Icons.engineering,Icons.engineering_outlined,Icons.person,Icons.person_outline];
+  final id = (w['id'] ?? w['name'] ?? '').toString();
+  final index = id.codeUnits.fold<int>(0, (a,b)=>a+b) % colors.length;
+  return Container(width:size,height:size,decoration:BoxDecoration(color:colors[index],borderRadius:radius(size*.32)),
+    child: Center(child: Icon(images[index],size:size*.73,color:const Color(0xff315c65))));
+}
+Widget actionCard(String label, IconData icon, VoidCallback run, {Color color = teal}) => Expanded(
+  child: Padding(padding: const EdgeInsets.all(3), child: Material(color: color.withValues(alpha:.07),borderRadius:radius(16),
+    child: InkWell(borderRadius:radius(16),onTap:run,child: Padding(padding: const EdgeInsets.symmetric(vertical:14,horizontal:3),
+      child: Column(children:[Icon(icon,color:color,size:24),small,Text(label,textAlign:TextAlign.center,style:font(13,FontWeight.w600,color))]))))));
+Widget workerIdentity(RowData w, {Widget? trailing}) => Row(children: [
+  workerAvatar(w,64), const SizedBox(width:12), Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+    strong(w['name']), if(w['specialty']?.isNotEmpty==true) sub(w['specialty']),
+  ])), if(trailing!=null) trailing,
+]);
 ThemeData theme() {
   final shape = OutlineInputBorder(
     borderRadius: radius(15),
@@ -279,6 +295,7 @@ class _App extends State<Sijil> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     s.addListener(_clearShared);
+    unawaited(s.restore());
   }
 
   void _clearShared() {
@@ -299,7 +316,7 @@ class _App extends State<Sijil> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) s.pause();
-    if (state == AppLifecycleState.resumed && s.active) s.retry();
+    if (state == AppLifecycleState.resumed) { if(s.active) unawaited(s.retry()); else if(s.restoring) unawaited(s.restore()); }
   }
 
   @override
@@ -312,7 +329,7 @@ class _App extends State<Sijil> with WidgetsBindingObserver {
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       debugShowCheckedModeBanner: false,
       theme: theme(),
-      builder: (c, w) => Stack(
+      builder: (c, w) => Listener(onPointerDown: (_) => s.effect('touch'), child: Stack(
         children: [
           ExcludeSemantics(excluding: s.locked, child: w!),
           if (s.locked)
@@ -322,7 +339,7 @@ class _App extends State<Sijil> with WidgetsBindingObserver {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      sub('التحقق من الجلسة'),
+                      sub('الاتصال بالحساب'),
                       button('إعادة المحاولة', s.retry),
                       link('خروج', s.logout),
                     ],
@@ -331,8 +348,8 @@ class _App extends State<Sijil> with WidgetsBindingObserver {
               ),
             ),
         ],
-      ),
-      home: s.active && s.data.isNotEmpty
+      )),
+      home: s.restoring && s.data.isEmpty ? Scaffold(body:SafeArea(child:Center(child:Column(mainAxisSize:MainAxisSize.min,children:[const CircularProgressIndicator(),gap,sub('استعادة تسجيل الدخول'), if(s.offline) button('إعادة المحاولة',s.restore),if(s.offline) link('تسجيل الخروج',s.logout)])))) : s.active && s.data.isNotEmpty
           ? Builder(builder: widget.screen)
           : Login(s),
     ),
@@ -600,10 +617,12 @@ Widget hero(
   String action,
   VoidCallback run, {
   String? hint,
+  Widget? avatar,
+  bool total = false,
 }) => panel([
   Row(
     children: [
-      art(image, 46),
+      avatar ?? art(image, 46),
       const SizedBox(width: 12),
       Expanded(child: strong(caption)),
     ],
@@ -624,7 +643,7 @@ Widget hero(
       Text(s.project['currency'], style: font(17, FontWeight.w600, muted)),
     ],
   ),
-  sub('لغاية ${isolate(s.to)}'),
+  sub('لغاية ${isolate(total ? s.today : s.to)}'),
   if (hint != null) sub(hint, amber),
   const Divider(),
   LayoutBuilder(
@@ -702,26 +721,21 @@ Widget header(BuildContext c, Session s, String name) => Column(
 );
 Widget periods(BuildContext c, Session s) {
   final now = s.today, starts = [now, saturday(now), month(now)];
-  return choices(
-    ['اليوم', 'هذا الأسبوع', 'هذا الشهر', 'مخصّص'],
-    s.to == now && starts.contains(s.from) ? starts.indexOf(s.from) : 3,
-    (i) async {
-      if (i < 3) {
-        await s.refresh(start: starts[i], end: now);
-        return;
+  final earlier = s.availableMonths.where((m)=>m.compareTo(month(now))<0).toList()..sort((a,b)=>b.compareTo(a));
+  final names = ['اليوم','هذا الأسبوع','هذا الشهر', ...earlier.map((d)=>'شهر ${dt(d).month}${dt(d).year==dt(now).year?'':' / ${dt(d).year}'}'),'مخصّص'];
+  final i = s.periodChoice;
+  final old = earlier.indexOf(s.from);
+  final inferred = s.to == now && starts.contains(s.from) ? starts.indexOf(s.from) : old>=0 && s.to==shift(month(s.from,1),-1) ? old+3 : names.length-1;
+  final selected = i == 0 && s.from==now && s.to==now ? 0 : i==1 && s.from==starts[1] && s.to==now ? 1 : i==2 && s.from==starts[2] && s.to==now ? 2 : inferred;
+  return choices(names, selected, (i) async {
+    try {
+      if(i<3){ s.periodChoice=i; await s.refresh(start:starts[i],end:now); return; }
+      if(i<names.length-1){ s.periodChoice=-1; final d=earlier[i-3]; await s.refresh(start:d,end:shift(month(d,1),-1)); return; }
+      final r=await showDateRangePicker(context:c,firstDate:DateTime(1900),lastDate:DateTime(2199));
+      if(r!=null && c.mounted){
+        if(r.duration.inDays>366){message(c,'اختر سنة أو أقل');return;}
+        s.periodChoice=-1; await s.refresh(start:iso(r.start),end:iso(r.end));
       }
-      final r = await showDateRangePicker(
-        context: c,
-        firstDate: DateTime(1900),
-        lastDate: DateTime(2199),
-      );
-      if (r != null && c.mounted) {
-        if (r.duration.inDays > 366) {
-          message(c, 'اختر سنة أو أقل');
-          return;
-        }
-        await s.refresh(start: iso(r.start), end: iso(r.end));
-      }
-    },
-  );
+    } catch(e){if(c.mounted) message(c,'تعذر تحديث الفترة، جرّب مجدداً');}
+  });
 }

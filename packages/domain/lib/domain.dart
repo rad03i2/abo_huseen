@@ -42,7 +42,10 @@ const labels = {
   'refund': 'رد للمقاول',
   'reverse': 'عكس حركة',
 };
-const types = {'advance': 'سلفة', 'leave': 'إجازة', 'correction': 'تصحيح'};
+const types = {'advance': 'سلفة', 'correction': 'تصحيح'};
+const attendanceMarks = ['كامل', 'نصف', 'ساعات', 'غياب'];
+const monthNames = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+String dailyDate(String d) { final t=dt(d); return '${week[(t.weekday + 1) % 7]} ${t.day} ${monthNames[t.month-1]} (${isolate(d)})'; }
 String digits(String s) => s.replaceAllMapped(
   RegExp('[٠-٩۰-۹]'),
   (m) => (m[0]!.codeUnitAt(0) % 16).toString(),

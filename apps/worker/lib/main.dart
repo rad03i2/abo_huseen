@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 
@@ -15,12 +16,14 @@ class WorkerHome extends StatefulWidget {
 class _WorkerHome extends State<WorkerHome> {
   Session get s => widget.s;
   RowData get w => s.workers.single;
+  RowData get homeWorker => rows(s.homeData['workers']).firstOrNull ?? w;
   int tab = 0, filter = 0, cashTab = 3;
   bool monthly = false;
-  bool enabled(String k) => s.project['options'].contains(k);
+  bool enabled(String k) => k!='leave' && s.project['options'].contains(k);
   void go(int i) {
     setState(() => tab = i);
     if (i == 1) range(s.today);
+    if (i == 0) unawaited(s.refreshHome());
   }
 
   void range(String d) {
@@ -31,16 +34,6 @@ class _WorkerHome extends State<WorkerHome> {
     );
   }
 
-  void openLeave() => page(
-    context,
-    'إجازاتي',
-    (c, _) => [
-      periods(c, s),
-      leaveList(c, s, w),
-      if (enabled('leave')) button('طلب إجازة', () => request('leave')),
-    ],
-    session: s,
-  );
   void openDay(BuildContext c, RowData e) => details(
     c,
     s,
@@ -51,11 +44,11 @@ class _WorkerHome extends State<WorkerHome> {
     ],
   );
   void today() {
-    if (w['day'] == null) {
+    if (homeWorker['day'] == null) {
       message(context, 'بعد ما تسجّلت يوميتك');
       return;
     }
-    openDay(context, w['day']);
+    openDay(context, homeWorker['day']);
   }
 
   void request(String type, [RowData? e]) {
@@ -108,7 +101,6 @@ class _WorkerHome extends State<WorkerHome> {
 
   void quick() => menu(context, 'إجراءات حسابي', [
     ('كشف حسابي', 'clipboard', 'تفاصيل الرصيد والحركات', () => go(3)),
-    ('إجازاتي', 'beach_with_umbrella', 'المدفوعة وغير المدفوعة', openLeave),
     ('تفاصيل اليوم', 'alarm_clock', 'الوقت والأجر', today),
     for (final t in types.entries)
       if (enabled(t.key))
@@ -127,13 +119,13 @@ class _WorkerHome extends State<WorkerHome> {
   Widget build(BuildContext c) {
     if (s.workers.isEmpty)
       return Scaffold(body: SafeArea(child: button('تسجيل الخروج', s.logout)));
-    final int b = w['balance'];
-    final d = w['day'];
+    final h=homeWorker;
+    final int b = h['balance'];
+    final d = h['day'];
     return shell(c, s, tab, go, quick, switch (tab) {
       0 => [
         header(c, s, w['name']),
         sub('آخر تحديث • ${isolate(s.updated)}'),
-        periods(c, s),
         small,
         hero(
           s,
@@ -145,13 +137,13 @@ class _WorkerHome extends State<WorkerHome> {
           'money_bag',
           b,
           [
-            ('استحقاقي', w['earned']),
-            ('استلمت', w['received']),
-            ('رجّعت', w['returned']),
+            ('أجر اليوم', d?['amount'] ?? 0),
+            ('دفعات اليوم', rows(h['history']).where((e)=>e['date']==s.today&&e['kind']=='payment').fold<int>(0,(a,e)=>a-(e['amount'] as int))),
           ],
-          'شلون انحسب؟',
+          'تفاصيل حسابي',
           () => go(3),
-          hint: w['pending'] > 0 ? 'الأجر غير مكتمل • بانتظار التسعير' : null,
+          total:true,avatar:workerAvatar(h,48),
+          hint: h['pending'] > 0 ? 'الأجر غير مكتمل • بانتظار التسعير' : null,
         ),
         gap,
         panel([
@@ -161,7 +153,6 @@ class _WorkerHome extends State<WorkerHome> {
             sub('تظهر هنا بعد تسجيل المدير لها.'),
           ] else ...[
             strong(d['state']),
-            if (d['location'].isNotEmpty) sub(d['location']),
             if (d['minutes'] > 0)
               sub(
                 "عادي ${clock(d['minutes'])} • إضافي ${clock(d['overtime'])}",
@@ -170,15 +161,8 @@ class _WorkerHome extends State<WorkerHome> {
             link('تفاصيل اليوم', today),
           ],
         ]),
-        tile(
-          'إجازاتي',
-          openLeave,
-          image: 'beach_with_umbrella',
-          detail:
-              rows(w['upcoming']).firstOrNull?['date'] ?? 'لا توجد إجازة مقبلة',
-        ),
         section('آخر الحركات', action: link('السجل الكامل', () => go(3))),
-        for (final e in rows(w['history']).take(3))
+        for (final e in rows(h['history']).take(3))
           movement(c, s, e, tap: () => openDay(c, e)),
       ],
       1 => calendar(c),
@@ -186,7 +170,7 @@ class _WorkerHome extends State<WorkerHome> {
         title('أموالي'),
         periods(c, s),
         choices(
-          ['استحقاقاتي', 'ما استلمته', 'ما أعدته', 'الكل'],
+          ['أجوري', 'ما استلمته', 'ما أعدته', 'الكل'],
           cashTab,
           (i) => setState(() => cashTab = i),
         ),
@@ -195,11 +179,10 @@ class _WorkerHome extends State<WorkerHome> {
       ],
       _ => [
         title('المزيد'),
-        section("${w['name']} • ${w['code']}", image: 'identification_card'),
-        tile('إجازاتي', openLeave, image: 'beach_with_umbrella'),
+        panel([workerIdentity(w),small,sub(s.project['name'])]),
         section('طلباتي', image: 'clipboard'),
-        if (rows(s.data['requests']).isEmpty) sub('لا توجد طلبات'),
-        for (final r in rows(s.data['requests'])) ...[
+        if (rows(s.data['requests']).where((r)=>r['type']!='leave').isEmpty) sub('لا توجد طلبات'),
+        for (final r in rows(s.data['requests']).where((r)=>r['type']!='leave')) ...[
           panel([
             strong("طلب ${types[r['type']]} • ${r['date']}"),
             sub(r['status'], teal),
@@ -238,7 +221,7 @@ class _WorkerHome extends State<WorkerHome> {
         link('التالي', () => range(shift(s.to, 1))),
       ),
       choices(
-        ['الكل', 'حضور', 'إضافي', 'إجازة', 'غياب', 'غير مسجّل'],
+        ['الكل', 'حضور', 'إضافي', 'غياب', 'غير مسجّل'],
         filter,
         (i) => setState(() => filter = i),
       ),
@@ -247,12 +230,11 @@ class _WorkerHome extends State<WorkerHome> {
       for (final day in between(s.from, s.to))
         Builder(
           builder: (x) {
-            final e = days.where((r) => r['date'] == day).firstOrNull;
+            final e = days.where((r) => r['date'] == day && !r['state'].toString().startsWith('إجازة')).firstOrNull;
             if (![
               true,
               (e?['minutes'] ?? 0) > 0,
               (e?['overtime'] ?? 0) > 0,
-              e?['state']?.startsWith('إجازة') == true,
               e?['state'] == 'غياب',
               e == null,
             ][filter])
@@ -260,7 +242,7 @@ class _WorkerHome extends State<WorkerHome> {
             return Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: panel([
-                strong(pretty(day)),
+                strong(dailyDate(day)),
                 if (e != null)
                   movement(c, s, e, tap: () => openDay(c, e))
                 else

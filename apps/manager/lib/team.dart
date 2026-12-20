@@ -16,19 +16,23 @@ List<Widget> teamPage(
             searchKey(
               "${w['name']} ${w['code']} ${w['phone']}",
             ).contains(searchKey(search.text)) &&
-            (filter == 5) == (w['archived'] == true) &&
+            (filter == 4) == (w['archived'] == true) &&
             [
               true,
               w['day'] == null,
               w['balance'] > 0,
               w['balance'] < 0,
-              w['day']?['state']?.startsWith('إجازة') == true,
               true,
             ][filter],
       )
       .toList();
   return [
-    pair(title('العمال'), link('إضافة عامل', () => newWorker(c, s))),
+    title('العمال'),
+    Row(children:[
+      actionCard('إضافة عامل',Icons.person_add_alt_1,()=>newWorker(c,s)),
+      actionCard('يوميات العمال',Icons.calendar_month,()=>attendance(c,s)),
+    ]),
+    periods(c,s),
     sub('${active(s).length} نشط • رصيد هذا المشروع'),
     choices(['قائمة العمال', 'سجل الأسبوع'], tab, change),
     small,
@@ -40,7 +44,6 @@ List<Widget> teamPage(
           'لم يسجّل اليوم',
           'له مستحقات',
           'عليه سلفة',
-          'بإجازة',
           'مؤرشف',
         ],
         filter,
@@ -55,68 +58,19 @@ List<Widget> teamPage(
 }
 
 Widget person(BuildContext c, Session s, RowData w) {
-  final int b = w['balance'];
-  return InkWell(
-    onTap: () => profile(c, s, w['id']),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              CircleAvatar(
-                backgroundColor: soft,
-                foregroundColor: ink,
-                child: Text(w['name'][0]),
-              ),
-              const SizedBox(width: 12),
-              Expanded(child: strong(w['name'])),
-              sub(w['code']),
-              iconButton(
-                'إجراءات ${w['name']}',
-                FluentIcons.more_horizontal_24_regular,
-                () => menu(c, w['name'], [
-                  (
-                    'تسجيل يومية',
-                    'alarm_clock',
-                    '',
-                    () => attendance(c, s, worker: w['id']),
-                  ),
-                  (
-                    'دفعة',
-                    'money_with_wings',
-                    '',
-                    () => payment(c, s, worker: w['id']),
-                  ),
-                  (
-                    'إجازة',
-                    'beach_with_umbrella',
-                    '',
-                    () => leave(c, s, w['id']),
-                  ),
-                  ('فتح الحساب', 'receipt', '', () => profile(c, s, w['id'])),
-                ]),
-              ),
-            ],
-          ),
-          pair(
-            sub(
-              "${w['day']?['state'] ?? 'غير مسجّل'} ${w['day']?['location'] ?? ''}",
-            ),
-            Text(
-              w['pending'] > 0
-                  ? 'أجر غير مكتمل'
-                  : b == 0
-                  ? 'متوازن'
-                  : "${b > 0 ? 'له' : 'عليه'} ${s.cash(b.abs())}",
-              style: font(16, FontWeight.w600, b < 0 ? amber : green),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
+  final int b=w['balance'];
+  return Padding(padding:const EdgeInsets.only(bottom:10),child:InkWell(
+    onTap:()=>profile(c,s,w['id']),borderRadius:radius(24),
+    child:panel([
+      workerIdentity(w,trailing:const Icon(Icons.chevron_left,color:muted)),
+      const Divider(),
+      pair(badge(w['day']?['state'] ?? 'غير مسجّل',w['day']==null?amber:teal),
+        Column(crossAxisAlignment:CrossAxisAlignment.end,children:[
+          sub(b<0?'عليه سلفة':b==0?'الحساب متوازن':'باقي له'),
+          Text(s.cash(b.abs()),style:font(19,FontWeight.w700,b<0?amber:green)),
+        ])),
+      if(w['pending']>0) sub('أجر غير مكتمل',amber),
+    ])));
 }
 
 List<Widget> policy(Draft f, {bool personal = false}) {
@@ -135,7 +89,7 @@ List<Widget> policy(Draft f, {bool personal = false}) {
           : 'سعر ساعة الإضافي',
       numeric: true,
     ),
-    f.toggle('paid', 'اعتماد الإجازة المدفوعة بيومية كاملة'),
+
     if (personal)
       sub(
         "كامل ${f.s.cash(estimate(f.v, n, 0))} • نصف ${f.s.cash(estimate(f.v, 0, 0, half: true))} • كامل مع ساعتين ${f.s.cash(estimate(f.v, n, 120))}",
@@ -156,7 +110,6 @@ void newWorker(BuildContext c, Session s, {RowData? w}) {
         f.input('name', 'اسم العامل'),
         f.input('phone', 'الهاتف • اختياري'),
         f.input('specialty', 'الاختصاص'),
-        f.location(),
       ],
       f.day('date', fresh ? 'بدء العمل' : 'من أي تاريخ؟'),
       ...policy(f, personal: true),
@@ -177,7 +130,7 @@ void newWorker(BuildContext c, Session s, {RowData? w}) {
     review: (f) =>
         "${w?['name'] ?? f.text('name')} • ${s.cash(f.v['day'])} • ${f.n('standard')} دقيقة\nيسري من ${f.date}",
     done: (r) {
-      if (fresh) profile(c, s, r['worker'], 3);
+      if (fresh) profile(c, s, r['worker'], 2);
     },
   );
 }
@@ -190,8 +143,7 @@ void profile(BuildContext c, Session s, String id, [int tab = 0]) {
   page(c, find(s.workers, id)!['name'], (x, set) {
     final w = find(s.workers, id)!;
     return [
-      sub("${w['code']} • ${w['access']}"),
-      periods(x, s),
+      sub(w['access'] ?? ''),
       hero(
         s,
         w['balance'] < 0 ? 'سلفة عليه' : 'باقي له',
@@ -200,20 +152,16 @@ void profile(BuildContext c, Session s, String id, [int tab = 0]) {
         [('استحقاق', w['earned']), ('قبض', w['received'])],
         'كشف',
         () => report(x, s, id),
+        avatar: workerAvatar(w,64),
         hint: w['pending'] > 0 ? 'غير مكتمل' : null,
       ),
-      Wrap(
-        children: [
-          link('سجّل يومية', () => attendance(x, s, worker: id)),
-          link('ادفع', () => payment(x, s, worker: id)),
-          link('إجازة', () => leave(x, s, id)),
-        ],
-      ),
-      choices(
-        ['اليوميات', 'الحساب', 'الإجازات', 'الإعدادات'],
-        tab,
-        (i) => set(() => tab = i),
-      ),
+      Row(children:[
+        actionCard('سجّل يومية',Icons.edit_calendar,()=>attendance(x,s,worker:id)),
+        actionCard('ادفع',Icons.payments_outlined,()=>payment(x,s,worker:id),color:green),
+        actionCard('سلفة',Icons.account_balance_wallet_outlined,()=>payment(x,s,worker:id,advance:true),color:amber),
+      ]),
+      periods(x,s),
+      choices(['اليوميات','الحساب','الإعدادات'],tab,(i)=>set(()=>tab=i)),
       gap,
       if (tab == 0) ...[
         strong("حضور ${w['present']} • أيام مكافئة ${w['equivalent']}"),
@@ -223,8 +171,7 @@ void profile(BuildContext c, Session s, String id, [int tab = 0]) {
           movement(x, s, e, tap: () => inspect(x, s, e)),
       ],
       if (tab == 1) ...statement(x, s, w, tap: (e) => inspect(x, s, e)),
-      if (tab == 2) leaveList(x, s, w),
-      if (tab == 3) ...[
+      if (tab == 2) ...[
         panel([
           section('دخول تطبيق العامل', image: 'locked_with_key'),
           badge(w['access']),
@@ -243,7 +190,7 @@ void profile(BuildContext c, Session s, String id, [int tab = 0]) {
             link('تعطيل الوصول', () => access(x, s, w, disable: true)),
         ]),
         gap,
-        for (final k in ['phone', 'specialty', 'location'])
+        for (final k in ['phone', 'specialty'])
           if (w[k]?.isNotEmpty == true) sub(w[k]),
         link(
           'تحديث الملف',
@@ -256,11 +203,10 @@ void profile(BuildContext c, Session s, String id, [int tab = 0]) {
               f.input('name', 'الاسم'),
               f.input('phone', 'الهاتف'),
               f.input('specialty', 'الاختصاص'),
-              f.location(),
             ],
             (f) => {...f.v, 'worker': id},
             initial: {
-              for (final k in ['name', 'phone', 'specialty', 'location'])
+              for (final k in ['name', 'phone', 'specialty'])
                 k: w[k],
             },
             save: 'حفظ البيانات',
@@ -289,38 +235,6 @@ void profile(BuildContext c, Session s, String id, [int tab = 0]) {
             },
             initial: {for (final d in week) d: true},
             review: (f) => week.where((d) => f.v[d] == true).join('، '),
-          ),
-        ),
-        link(
-          'سياسة رصيد الإجازات',
-          () => edit(
-            x,
-            s,
-            'منح رصيد إجازات',
-            'setAllowance',
-            (f) => [
-              f.day('date', 'احتساب الاستخدام من'),
-              f.options('type', 'النوع', marks.sublist(4)),
-              f.input('grant', 'عدد الأيام الممنوحة', numeric: true),
-              f.input('carry', 'المرحّل', numeric: true),
-              f.input('adjustment', 'التعديل', numeric: true),
-              f.toggle('negative', 'التعديل بالسالب'),
-              f.input('reason', 'سبب الاعتماد'),
-            ],
-            (f) => {
-              ...f.v,
-              'worker': id,
-              'adjustment':
-                  f.n('adjustment') * (f.v['negative'] == true ? -1 : 1),
-            },
-            initial: {
-              'type': marks[4],
-              'grant': 0,
-              'carry': 0,
-              'adjustment': 0,
-            },
-            review: (f) =>
-                'استبدال سياسة هذا النوع في المشروع وإعادة حساب المستخدم من ${f.date}؟',
           ),
         ),
         strong('شروط الأجر'),
@@ -411,328 +325,126 @@ void access(BuildContext c, Session s, RowData w, {bool disable = false}) {
   );
 }
 
-void attendance(
-  BuildContext c,
-  Session s, {
-  String? worker,
-  String? date,
-  RowData? replace,
-}) {
-  final people = active(
-    s,
-  ).where((w) => worker == null || w['id'] == worker).toList();
-  if (people.isEmpty) {
-    message(c, 'أضف عاملاً نشطاً أولاً');
-    return;
-  }
-  List<RowData> changes(Draft f) {
-    final changes = <RowData>[];
-    for (final w in people) {
-      final k = w['id'], state = f.v[k];
-      if (state == null ||
-          replace == null && f.date == s.today && w['day'] != null)
-        continue;
-      final t = effective(w['rates'], f.date);
-      final standard = t?['standard'] ?? 0;
-      final segments = <RowData>[];
-      int minutes = f.n('m$k'), extra = f.n('e$k');
-      if (state == 'ساعات' && f.v['range$k'] == true) {
-        int net = 0;
-        for (int i = 0; i < (f.v['two$k'] == true ? 2 : 1); i++) {
-          final a = f.n('start$i$k'),
-              b = f.n('end$i$k'),
-              pause = f.n('pause$i$k');
-          if (i == 0 &&
-              b < a &&
-              f.v['overnight$k'] == true &&
-              f.v['two$k'] != true &&
-              b > 0) {
-            final tomorrow = shift(f.date, 1);
-            final int nextStandard =
-                effective(w['rates'], tomorrow)?['standard'] ?? 0;
-            if (nextStandard > 0) {
-              changes.add({
-                'date': tomorrow,
-                'worker': k,
-                'state': 'ساعات',
-                'minutes': b > nextStandard ? nextStandard : b,
-                'overtime': b > nextStandard ? b - nextStandard : 0,
-                'confirmExtra': true,
-                'segments': [
-                  {'start': 0, 'end': b, 'location': f.text('place$i$k')},
-                ],
-              });
-            }
+void attendance(BuildContext c, Session s, {String? worker,String? date,RowData? replace}) {
+  final people=active(s).where((w)=>worker==null||w['id']==worker).toList();
+  if(people.isEmpty){message(c,'أضف عاملاً نشطاً أولاً');return;}
+  // The day snapshot is independent of the currently selected reporting period.
+  String selected=date??s.today;
+  RowData? snapshot;
+  bool loading=true;
+  String? loadError;
+  final existing=<String,RowData>{};
+  final initial=<String,dynamic>{'date':selected};
+  bool loaded=false;
+  Future<void> fetch(Draft f) async {
+    final d=f.date;
+    f.set(() {loading=true;loadError=null;selected=d;existing.clear();snapshot=null;
+      for(final w in people){final k=w['id']; for(final field in [k,'m$k','e$k','note$k','changed$k']){f.v.remove(field);if(f.controllers[field]!=null)f.controllers[field]!.text='';} }
+    });
+    try {
+      final data=await s.read(start:d,end:d);
+      if(!f.c.mounted||f.date!=d)return;
+      f.set(() {
+        snapshot=data;
+        for(final w in rows(data['workers'])){
+          final k=w['id'] as String;
+          final entry=rows(w['history']).where((e)=>e['kind']=='attendance'&&e['date']==d).firstOrNull;
+          if(entry!=null){existing[k]=entry;
+            f.v[k]=entry['state'];f.v['m$k']=entry['minutes'];f.v['e$k']=entry['overtime'];f.v['note$k']=entry['note']??'';for(final field in ['m$k','e$k','note$k']){if(f.controllers[field]!=null)f.controllers[field]!.text=f.v[field].toString();}
           }
-          final end =
-              i == 0 &&
-                  b < a &&
-                  f.v['overnight$k'] == true &&
-                  f.v['two$k'] != true
-              ? 1440
-              : b;
-          net += end - a - pause;
-          segments.add({
-            'start': a,
-            'end': end,
-            'project': f.v['project$i$k'] ?? s.project['id'],
-            'pause': pause,
-            'location': f.text('place$i$k'),
-          });
         }
-        minutes = net > standard ? standard : net;
-        extra = net - minutes;
-      }
-      changes.add({
-        'worker': k,
-        'state': state,
-        'minutes': minutes,
-        'overtime': marks.indexOf(state) < 3 ? extra : 0,
-        'confirmExtra': true,
-        'segments': segments,
-        'location': f.text('loc$k').isEmpty
-            ? f.text('location')
-            : f.text('loc$k'),
-        'replace': replace?['id'],
-        'replaceAll': f.v['replaceAll'] == true,
-        'reason': f.text('reason'),
+        loading=false;
       });
-    }
-    return changes;
+    }catch(e){if(f.c.mounted&&f.date==d)f.set((){loading=false;loadError=e.toString();});}
   }
-
-  String summary(Draft f) {
-    final list = changes(f);
-    int total = 0, pending = 0;
-    for (final row in list) {
-      final t = effective(find(people, row['worker'])!['rates'], f.date);
-      final status = marks.indexOf(row['state']);
-      final value = status == 3 || status == 5
-          ? 0
-          : estimate(
-              t ?? {},
-              status == 2 ? row['minutes'] : t?['standard'] ?? 0,
-              row['overtime'],
-              half: status == 1,
-            );
-      if (value == null) {
-        pending++;
-      } else {
-        total += value;
-      }
+  List<RowData> changes(Draft f){
+    final rows=<RowData>[];
+    for(final w in people){
+      final k=w['id'] as String; final state=f.v[k],old=existing[k];
+      if(!attendanceMarks.contains(state)||old!=null&&f.v['changed$k']!=true&&f.n('m$k')==old['minutes']&&f.n('e$k')==old['overtime']&&f.text('note$k')==(old['note']??''))continue;
+      final terms=effective(w['rates'],f.date);
+      if(terms==null)throw 'لا توجد شروط أجر سارية للعامل ${w['name']} في هذا التاريخ';
+      final regular=f.n('m$k'),extra=f.n('e$k');
+      if(state=='ساعات'&&(regular<1||regular>(terms['standard'] as int)))throw 'أدخل دقائق صحيحة للعامل ${w['name']}';
+      if(extra<0||extra>1440)throw 'راجع الإضافي للعامل ${w['name']}';
+      if(old?['split']==true)throw 'يومية ${w['name']} موزعة على مشاريع. افتح تفاصيلها قبل تصحيحها';
+      rows.add({'worker':k,'state':state,'minutes':regular,'overtime':state=='غياب'?0:extra,
+        'confirmExtra':true,'segments':<RowData>[],'location':'','note':f.text('note$k'),
+        if(old!=null)'replace':old['id'],if(old!=null)'reason':f.text('reason').trim().isEmpty?'تصحيح اليومية':f.text('reason')});
     }
-    return 'تغييرات ${list.length} • الإجمالي ${s.cash(total)} • غير مسعّر $pending';
+    return rows;
   }
-
-  edit(
-    c,
-    s,
-    'يوميات العمال',
-    'saveAttendanceBatch',
-    (f) => [
-      if (replace == null) ...[
-        f.day(),
-        Wrap(
-          children: [
-            link('السابق', () => f.put('date', shift(f.date, -1))),
-            link('اليوم', () => f.put('date', s.today)),
-            link('التالي', () => f.put('date', shift(f.date, 1))),
-          ],
-        ),
-      ],
-      sub(pretty(f.date)),
-      f.location(),
-      if (worker == null)
-        link('تايم كامل لغير المسجلين', () async {
-          final list = rows(
-            (await s.read(start: f.date, end: f.date))['workers'],
-          );
-          if (!f.c.mounted) return;
-          final targets = people
-              .where(
-                (w) =>
-                    f.v[w['id']] == null &&
-                    !rows(
-                      find(list, w['id'])?['history'],
-                    ).any((e) => e['kind'] == 'attendance'),
-              )
-              .toList();
-          if (await confirm(
-            f.c,
-            'تحديد غير المسجلين',
-            'تسجيل ${targets.length} • استُبعد ${people.length - targets.length} مسجّل أو محدد',
-          )) {
-            for (final w in targets) {
-              f.put(w['id'], 'كامل');
-            }
-          }
-        }),
-      for (final w in people)
-        Builder(
-          builder: (_) {
-            final k = w['id'];
-            if (replace == null && f.date == s.today && w['day'] != null)
-              return sub("${w['name']} • ${w['day']['state']} مسجّل سابقاً");
-            final state = f.v[k];
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Divider(),
-                strong(w['name']),
-                choices(
-                  ['كامل', 'نصف', 'خيارات'],
-                  state == null ? -1 : marks.indexOf(state).clamp(0, 2),
-                  (i) {
-                    if (i < 2) {
-                      f.put(k, state == marks[i] ? null : marks[i]);
-                    } else {
-                      f.put('more$k', true);
-                    }
-                  },
-                ),
-                if (f.v['more$k'] == true) f.options(k, 'الحالة', marks),
-                if (state != null && marks.indexOf(state) < 3) ...[
-                  f.input('loc$k', 'موقع خاص • اختياري'),
-                  if (w['location']?.isNotEmpty == true)
-                    link(
-                      'استخدم الموقع المعتاد • ${w['location']}',
-                      () => f.put('loc$k', w['location']),
-                    ),
-                  if (effective(w['rates'], f.date) case final t?)
-                    sub(
-                      'اليومية ${s.cash(t['day'])} • الإضافي ${t['factor'] == true && t['extra'] != null ? "${t['extra']}٪" : s.cash(t['extra'])}',
-                    ),
-                  if (state == 'ساعات')
-                    f.toggle('range$k', 'تحديد البداية والنهاية'),
-                  if (state == 'ساعات' && f.v['range$k'] == true) ...[
-                    f.toggle('two$k', 'موقع ثانٍ'),
-                    if (f.v['two$k'] != true && f.n('end0$k') < f.n('start0$k'))
-                      f.toggle(
-                        'overnight$k',
-                        'تأكيد التقسيم عند منتصف الليل • الاستراحة في اليوم الأول',
-                      ),
-                    for (
-                      int i = 0;
-                      i < (f.v['two$k'] == true ? 2 : 1);
-                      i++
-                    ) ...[
-                      f.input('place$i$k', 'الموقع ${i + 1}'),
-                      if ((w['assigned']?.length ?? 0) > 1)
-                        f.select(
-                          'project$i$k',
-                          'المشروع • الافتراضي ${s.project['name']}',
-                          {
-                            for (final p in rows(s.data['projects']))
-                              if (w['assigned'].contains(p['id']))
-                                p['id']: p['name'] as String,
-                          },
-                        ),
-                      for (final a in ['start', 'end'])
-                        tile(
-                          a == 'start' ? 'بدء' : 'انتهاء',
-                          () async {
-                            final time = await showTimePicker(
-                              context: f.c,
-                              initialTime: TimeOfDay(
-                                hour: a == 'start' ? 8 : 16,
-                                minute: 0,
-                              ),
-                            );
-                            if (time != null)
-                              f.put('$a$i$k', time.hour * 60 + time.minute);
-                          },
-                          end: Text(clock(f.n('$a$i$k'))),
-                        ),
-                      f.input('pause$i$k', 'استراحة بالدقائق', numeric: true),
-                    ],
-
-                    for (final row in changes(f).where((e) => e['worker'] == k))
-                      sub(
-                        "عادي ${row['minutes']} د • إضافي ${row['overtime']} د",
-                      ),
-                  ] else ...[
-                    if (state == 'ساعات')
-                      f.input(
-                        'm$k',
-                        'الدقائق العادية • 6 ساعات = 360',
-                        numeric: true,
-                      ),
-                    link('+ وقت إضافي', () => f.put('extra$k', true)),
-                    if (f.v['extra$k'] == true) ...[
-                      Wrap(
-                        children: [
-                          for (int i = 2; i <= 4; i++)
-                            link('$i س', () => f.put('e$k', i * 60)),
-                        ],
-                      ),
-                      f.input('e$k', 'دقائق إضافية', numeric: true),
-                    ],
-                  ],
-                ],
+  bool eligible(RowData w,String d)=> w['start']==null||d.compareTo(w['start'])>=0;
+  List<String> missing(Draft f)=>[for(final w in people) if(eligible(w,f.date)&&existing[w['id']]==null&&!attendanceMarks.contains(f.v[w['id']]))w['name'] as String];
+  String summary(Draft f)=>'تسجيل ${changes(f).length} عامل • ${dailyDate(f.date)}';
+  edit(c,s,'يوميات العمال','saveAttendanceBatch',(f){
+    if(!loaded){loaded=true;WidgetsBinding.instance.addPostFrameCallback((_){if(f.c.mounted)fetch(f);});}
+    return [
+      panel([f.day('date','تاريخ اليومية',()=>fetch(f)),sub(dailyDate(f.date),teal)]),
+      if(loading)...[gap,const LinearProgressIndicator(),sub('جارٍ تحميل يوميات هذا التاريخ')],
+      if(loadError!=null)...[sub(loadError!,red),button('إعادة المحاولة',()=>fetch(f),outline:true)],
+      if(!loading&&loadError==null&&snapshot!=null)...[
+        section('العمال',action:badge('${people.length} عامل')),
+        for(final w in people)Builder(builder:(_){
+          final k=w['id'] as String; final state=f.v[k],old=existing[k];
+          final term=effective(w['rates'],f.date);
+          final eligibleNow=eligible(w,f.date);
+          void choose(String value){f.set((){f.dirty=true;f.v[k]=value;f.v['changed$k']=true;});}
+          return Padding(padding:const EdgeInsets.only(bottom:10),child:panel([
+            workerIdentity(w,trailing:badge(!eligibleNow?'قبل التعيين':old!=null?'محفوظ':state==null?'لم يسجّل':'جاهز',old!=null?green:state==null?amber:teal)),
+            if(eligibleNow)...[
+              small,choices(attendanceMarks,state==null?-1:attendanceMarks.indexOf(state), (i)=>choose(attendanceMarks[i])),
+              if(state=='ساعات')f.input('m$k','دقائق العمل',numeric:true),
+              if(state!=null&&state!='غياب'&&attendanceMarks.contains(state))...[
+                if(term!=null)sub('أجر اليوم الكامل ${s.cash(term['day'])}'),
+                if(f.v['extra$k']==true || f.n('e$k')>0)f.input('e$k','دقائق إضافية',numeric:true)
+                else link('+ وقت إضافي',()=>f.put('extra$k',true)),
               ],
-            );
-          },
-        ),
-      if (replace?['split'] == true)
-        f.toggle('replaceAll', 'استبدال جميع مقاطع اليوم في المشاريع المرتبطة'),
-      if (replace != null) f.input('reason', 'سبب التصحيح الظاهر للعامل'),
-      strong(summary(f)),
-    ],
-    (f) {
-      final list = changes(f);
-      if (list.isEmpty) throw 'اختر حالة عامل واحد على الأقل';
-      return {'rows': list};
-    },
-    initial: {'date': date ?? s.today},
-    review: summary,
-  );
-}
-
-void leave(BuildContext c, Session s, [String? id]) {
-  if (s.workers.isEmpty) {
-    newWorker(c, s);
-    return;
-  }
-  List<RowData> selected(Draft f) => [
-    for (final d in between(f.date, f.text('end')))
-      if (f.v[d] != false)
-        {
-          'date': d,
-          'worker': f.v['worker'],
-          'state': f.v['paid$d'] == true ? marks[4] : marks[5],
-          'note': f.text('note'),
-          'internal': f.text('internal'),
-        },
-  ];
-  edit(
-    c,
-    s,
-    'تسجيل إجازة',
-    'saveAttendanceBatch',
-    (f) => [
-      pickWorker(f),
-      f.day('date', 'من'),
-      f.day('end', 'إلى'),
-      for (final d in between(f.date, f.text('end')).take(367)) ...[
-        CheckboxListTile(
-          value: f.v[d] != false,
-          onChanged: (x) => f.put(d, x),
-          title: Text(pretty(d)),
-        ),
-        if (f.v[d] != false) f.toggle('paid$d', 'مدفوعة'),
+              if(state!=null)...[
+                if(old!=null&&f.v['changed$k']!=true)sub('المبلغ المسجّل ${s.cash(old['amount'])}',green),
+                if(f.v['notes$k']==true || f.text('note$k').isNotEmpty)f.input('note$k','ملاحظة')
+                else link('إضافة ملاحظة',()=>f.put('notes$k',true)),
+              ],
+              if(old!=null && state!=old['state'])sub('سيتم تصحيح اليومية السابقة',amber),
+            ],
+          ]));
+        }),
+        if(missing(f).isNotEmpty)panel([sub('لم تسجّل ${missing(f).join('، ')}',amber)]),
       ],
-      f.input('note', 'ملاحظة للعامل'),
-      f.input('internal', 'ملاحظة خاصة'),
-    ],
-    (f) {
-      if (dt(f.text('end')).difference(dt(f.date)).inDays > 366)
-        throw 'اختر فترة أقصر من سنة';
-      return {'rows': selected(f)};
-    },
-    initial: {'worker': id ?? s.workers.first['id'], 'end': s.today},
-    review: (f) =>
-        "عدد الأيام ${selected(f).length} • منها مدفوع ${selected(f).where((e) => e['state'] == marks[4]).length}",
-  );
+    ];
+  },(f){
+    if(loading||loadError!=null||snapshot==null)throw 'انتظر تحميل اليوميات';
+    if(f.date.compareTo(s.today)>0)throw 'اختر اليوم أو تاريخاً سابقاً';
+    final list=changes(f);
+    if(list.isEmpty)throw missing(f).isNotEmpty?'لم تسجّل ${missing(f).join('، ')}':'جميع اليوميات محفوظة لهذا التاريخ';
+    return {'rows':list};
+  },initial:initial,review:summary,reviewCard:(f)=>Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+    sub(dailyDate(f.date)),small,
+    for(final row in changes(f))Padding(padding:const EdgeInsets.only(bottom:8),child:panel([
+      workerIdentity(find(people,row['worker'])!,trailing:badge(row['state'],teal)),
+      if(row['overtime']>0)sub('إضافي ${row['overtime']} دقيقة'),
+      if(effective(find(people,row['worker'])!['rates'],f.date) case final t?) sub('الأجر المتوقع ${s.cash(row['state']=='غياب'?0:estimate(t,row['state']=='ساعات'?row['minutes']:t['standard'],row['overtime'],half:row['state']=='نصف'))}',green),
+    ])),
+    if(missing(f).isNotEmpty)sub('لن تُحفظ يوميات: ${missing(f).join('، ')}',amber),
+  ]),done:(_){if(c.mounted)attendanceSaved(c,s,people,selected);});
+}
+void attendanceSaved(BuildContext c, Session s,List<RowData> people,String day){
+  final result=s.read(start:day,end:day);
+  page(c,'اليوميات المحفوظة',(x,_)=>[
+    panel([section(dailyDate(day),image:'spiral_calendar'),sub(s.project['name'])]),
+    gap,
+    FutureBuilder<RowData>(future:result,builder:(x,snap){
+      if(snap.hasError)return sub('تعذر تحميل اليوميات المحفوظة',red);
+      if(!snap.hasData)return const LinearProgressIndicator();
+      final workers=rows(snap.data!['workers']);
+      return Column(children:[for(final w in people)Padding(padding:const EdgeInsets.only(bottom:9),child:panel([
+        workerIdentity(w,trailing:badge(rows(find(workers,w['id'])?['history']).where((e)=>e['kind']=='attendance'&&e['date']==day).firstOrNull?['state']??'غير مسجل')),
+        for(final e in rows(find(workers,w['id'])?['history']).where((e)=>e['kind']=='attendance'&&e['date']==day))
+          movement(x,s,e,tap:()=>inspect(x,s,e)),
+      ]))]);
+    }),
+    button('رجوع',()=>Navigator.pop(x),outline:true),
+  ],session:s);
 }
 
 class WeekGrid extends StatefulWidget {
@@ -944,7 +656,7 @@ class _WeekGrid extends State<WeekGrid> {
         ),
         gap,
         sub(
-          'X كامل • / نصف • س ساعات • غ غياب • إ م إجازة مدفوعة • إ غير مدفوعة • — غير مسجّل',
+          'X كامل • / نصف • س ساعات • غ غياب • — غير مسجّل',
         ),
       ],
     );

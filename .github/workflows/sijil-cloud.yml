@@ -22,10 +22,23 @@ jobs:
           flutter-version: '3.38.5'
           channel: stable
           cache: true
+      - name: Prepare signing
+        env:
+          SIGNING: ${{ secrets.SIJIL_ANDROID_SIGNING }}
+        run: |
+          if [ -n "$SIGNING" ]; then
+            password="$(printf '%s\n' "$SIGNING" | head -1)"
+            printf '::add-mask::%s\n' "$password"
+            printf '%s\n' "$SIGNING" | tail -n +2 | base64 -d > "$RUNNER_TEMP/sijil.p12"
+            chmod 600 "$RUNNER_TEMP/sijil.p12"
+            echo "SIJIL_KEYSTORE=$RUNNER_TEMP/sijil.p12" >> "$GITHUB_ENV"
+            echo "SIJIL_KEY_PASSWORD=$password" >> "$GITHUB_ENV"
+          fi
       - name: Build manager and worker for the Sijil test project
         run: |
           set -eu
           flutter pub get --enforce-lockfile
+          dart format apps/*/lib packages/{data,design_system,domain}/lib
           # Flutter writes its registrant under every android/ directory in the workspace.
           # Compile only the tracked native sources from the shared package.
           mkdir -p dist
@@ -76,3 +89,35 @@ jobs:
             (cd "$dir" && flutter test --no-pub -r expanded) || status=1
           done
           exit "$status"
+
+  release:
+    if: github.ref == 'refs/heads/sijil-cloud-android'
+    needs: [android, tests]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: sijil-cloud-arm64
+          path: dist
+      - name: Publish signed Android release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED: ${{ secrets.SIJIL_ANDROID_SIGNING != '' }}
+        run: |
+          set -eu
+          if [ "$SIGNED" != true ]; then
+            echo "Signing secret unavailable. APKs are test artifacts only."
+            exit 0
+          fi
+          version="$(grep '^version:' apps/manager/pubspec.yaml | awk '{print $2}')"
+          tag="v${version/+/-build}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists. Increment both application versions for a new release."
+            exit 0
+          fi
+          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk --target "$GITHUB_SHA" --title "Sijil $version" --notes "جلسة محفوظة، يوميات محسّنة، أصوات وإشعارات، تحديث التطبيقين." --latest

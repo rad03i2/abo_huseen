@@ -83,7 +83,7 @@ Future<void> pdf(
 }
 
 String entryName(RowData e, {bool personal = false}) => switch (e['kind']) {
-  'attendance' => e['state'],
+  'attendance' => e['state'].toString().startsWith('إجازة') ? 'يومية سابقة' : e['state'],
   'payment' when personal => 'استلمت من المدير',
   'return' when personal => 'أعدت للمدير',
   'work' || 'plan' => '${labels[e['kind']]} • ${cats[e['cat']]} × ${e['qty']}',
@@ -114,12 +114,11 @@ Widget movement(
               "${showName && w != null ? w['name'] + ' • ' : ''}$name",
               style: font(15, FontWeight.w600),
             ),
-            sub(isolate(e['date'])),
+            sub(dailyDate(e['date'])),
             if (e['kind'] == 'attendance' && e['minutes'] > 0)
               sub(
                 '${clock(e['minutes'])} عادي • ${clock(e['overtime'])} إضافي',
               ),
-            if (e['location']?.isNotEmpty == true) sub(e['location']),
           ],
         ),
         Column(
@@ -172,7 +171,6 @@ void details(
                   : 'سعر الساعة • ${s.cash(e['terms']['extra'])}',
             ),
           sub("الإضافي ${clock(e['overtime'])} • ${s.cash(e['extra'])}"),
-          if (e['leave'] != 0) sub("أجر الإجازة • ${s.cash(e['leave'])}"),
           for (final seg in rows(e['segments']))
             sub(
               "${seg['location']} • ${clock(seg['start'])} – ${clock(seg['end'])} • استراحة ${seg['pause']} د",
@@ -184,7 +182,6 @@ void details(
           'type',
           'method',
           'reference',
-          'location',
           'note',
           'reason',
           if (s.manager) 'internal',
@@ -230,7 +227,7 @@ List<Widget> statement(
                       'opening': 'الرصيد السابق',
                       'regular': 'الدوام العادي',
                       'extra': 'الإضافي',
-                      'leave': 'إجازات مدفوعة',
+                      if (t['leave'] != 0) 'leave': 'مبالغ سابقة',
                       'received': 'المستلم',
                       'returned': 'المُعاد',
                       if (t['other'] != 0) 'other': 'تسويات وافتتاح وعكس',

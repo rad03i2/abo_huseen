@@ -83,9 +83,6 @@ List<Widget> home(BuildContext c, Session s, VoidCallback finance) {
   final all = active(s);
   final missing = all.where((w) => w['day'] == null).length;
   final absent = all.where((w) => w['day']?['state'] == 'غياب').length;
-  final leave = all
-      .where((w) => w['day']?['state']?.startsWith('إجازة') == true)
-      .length;
   return [
     header(c, s, s.project['owner']),
     periods(c, s),
@@ -110,7 +107,7 @@ List<Widget> home(BuildContext c, Session s, VoidCallback finance) {
     panel([
       section('دوام اليوم', image: 'alarm_clock'),
       Text(
-        'حضور ${all.length - missing - absent - leave}   •   إجازة $leave   •   غياب $absent',
+        'حضور ${all.length - missing - absent}   •   غياب $absent',
       ),
       sub('غير مسجل $missing'),
       gap,
@@ -122,6 +119,7 @@ List<Widget> home(BuildContext c, Session s, VoidCallback finance) {
     ]),
     gap,
     payroll(s),
+    panel([section('حساب الشهر',image:'clipboard'),button('عرض حساب الشهر',() async {await s.refresh(start:month(s.today),end:s.today);if(c.mounted)report(c,s);},outline:true)]),
     section('آخر الحركات', action: link('عرض الكل', finance)),
     for (final e in rows(s.data['recent']).take(5))
       movement(c, s, e, showName: true, tap: () => inspect(c, s, e)),
@@ -160,7 +158,6 @@ void quick(BuildContext c, Session s) => menu(c, 'شنو تريد تسجّل؟',
     'ملف وشروط الأجر',
     () => newWorker(c, s),
   ),
-  ('تسجيل إجازة', 'beach_with_umbrella', 'يوم واحد أو فترة', () => leave(c, s)),
   (
     'المزيد من الحركات',
     'clipboard',

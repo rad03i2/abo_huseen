@@ -137,7 +137,7 @@ class Draft {
     value: v[k] == true,
     onChanged: (x) => put(k, x),
   );
-  Widget day([String k = 'date', String name = 'التاريخ الفعلي']) => tile(
+  Widget day([String k = 'date', String name = 'التاريخ الفعلي', VoidCallback? after]) => tile(
     name,
     () async {
       final d = await showDatePicker(
@@ -146,12 +146,14 @@ class Draft {
         firstDate: DateTime(1900),
         lastDate: DateTime(2199),
       );
-      if (d != null && c.mounted) put(k, iso(d));
+      if (d != null && c.mounted) { put(k, iso(d)); after?.call(); }
     },
     image: 'spiral_calendar',
     end: Text(isolate(v[k] ?? date)),
   );
-  Widget location([String k = 'location']) => Column(
+  Widget location([String k = 'location']) => const SizedBox.shrink();
+  /* Legacy locations are retained in historical records.
+  Widget oldLocation([String k = 'location']) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       input(k, 'موقع العمل • اختياري'),
@@ -169,6 +171,7 @@ class Draft {
       ),
     ],
   );
+  */
   Widget counter(String k, String name, String unit) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
@@ -223,6 +226,7 @@ Future<RowData?> edit(
   String Function(Draft)? review,
   void Function(RowData)? done,
   String Function(Draft)? action,
+  Widget Function(Draft)? reviewCard,
 }) async {
   final values = {'date': s.today, ...?initial};
   Draft? draft;
@@ -315,7 +319,9 @@ Future<RowData?> edit(
                       "${row['name']} • ${row['date']} • ${row['state']} • ${row['minutes']} د + ${row['overtime']} د • ${row['pending'] ? 'غير مسعر' : s.cash(row['amount'])}",
                   ].join('\n');
                 }
-                if (!ctx.mounted || !await confirm(ctx, 'مراجعة واعتماد', text))
+                if (!ctx.mounted || (reviewCard == null
+                    ? await confirm(ctx, 'مراجعة واعتماد', text)
+                    : await showDialog<bool>(context:ctx,builder:(x)=>AlertDialog(title:strong('مراجعة واعتماد'),content:SingleChildScrollView(child:reviewCard(f)),actions:[link('رجوع',()=>Navigator.pop(x,false)),button('تأكيد الحفظ',()=>Navigator.pop(x,true))])) != true)
                   return;
               }
               pending = s.command(
@@ -327,8 +333,10 @@ Future<RowData?> edit(
               );
             }
             final r = await s.write(pending!);
+            s.effect(op == 'createWorker' ? 'subscriber_added' : 'payment_success');
             if (ctx.mounted) Navigator.pop(ctx, r);
           } catch (e) {
+            s.effect('payment_failed');
             if (e != disconnected) {
               pending = null;
               await s.retry();

@@ -6,30 +6,21 @@ List<Widget> categories(BuildContext c, Session s, bool period) {
       Builder(
         builder: (ctx) {
           final v = period ? r['recent'] : r;
-          return InkWell(
-            onTap: () => jobs(c, s, i),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(cats[i], style: font(16, FontWeight.w600)),
-                  Wrap(
-                    spacing: 12,
-                    children: [
-                      sub("منجَز ${v['qty']}"),
-                      sub("مسدّد ${v['full']}", green),
-                      sub("غير مكتمل ${v['qty'] - v['full'] - v['unknown']}"),
-                    ],
-                  ),
-                  if (v['partial'] > 0) sub("منها جزئي ${v['partial']}", amber),
-                  if (v['unknown'] > 0)
-                    sub("تحتاج تسعيراً ${v['unknown']}", amber),
-                  if (!period) sub("متبقّي ${s.cash(v['remaining'])}"),
-                ],
-              ),
-            ),
-          );
+          return Padding(padding: const EdgeInsets.only(bottom:10),child:InkWell(
+            borderRadius:radius(18),onTap:()=>jobs(c,s,i),child:panel([
+              Row(children:[art(icons[i],46),const SizedBox(width:12),Expanded(child:strong(cats[i])),const Icon(Icons.chevron_left,color:muted)]),
+              small,
+              Row(children:[
+                Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[sub('المنجز'),title("${v['qty']}")])),
+                Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[sub('المسدّد',green),title("${v['full']}")])),
+                Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[sub('المتبقّي',amber),title("${v['qty']-v['full']-v['unknown']}")])),
+              ]),
+              if(v['qty']>0) LinearProgressIndicator(value:(v['full']/v['qty']).clamp(0.0,1.0).toDouble(),color:teal,backgroundColor:soft,borderRadius:radius(10)),
+              if(v['partial']>0) sub("جزئي ${v['partial']}",amber),
+              if(v['unknown']>0) sub("تحتاج تسعيراً ${v['unknown']}",amber),
+              small,pair(sub('قيمة الأعمال'),strong(s.cash(v['amount']))),
+              pair(sub('المبلغ المتبقي'),Text(s.cash(v['remaining']),style:font(17,FontWeight.w700,teal))),
+            ])));
         },
       ),
   ];
@@ -82,7 +73,6 @@ void work(BuildContext c, Session s, {RowData? plan}) {
         ...cells,
         if (s.project['planning'] == true && plan == null)
           f.toggle('plan', 'عمل مخطّط • بلا استحقاق'),
-        f.location(),
         f.input('note', 'ملاحظة'),
         strong('$count فقرات • ${s.cash(value)}'),
         if (missing > 0) sub('غير مسعّر $missing', amber),
@@ -158,7 +148,7 @@ void jobs(BuildContext c, Session s, [int? cat]) {
       ],
       section('الإنجازات لغاية ${s.to}'),
       if (list.isEmpty) empty('لا إنجازات بعد'),
-      for (final e in list) movement(x, s, e, tap: () => inspect(x, s, e)),
+      for (final e in list) Padding(padding:const EdgeInsets.only(bottom:8),child:panel([movement(x,s,e,tap:()=>inspect(x,s,e))])),
     ];
   }, session: s);
 }
