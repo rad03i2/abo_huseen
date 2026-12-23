@@ -49,15 +49,29 @@ export function envelope(row) {
   return {
     message: {
       token: row.token,
+      // Android can post this even when Flutter is suspended. Keep every
+      // private detail behind the authenticated inbox, including after logout.
+      notification: {
+        title: "إشعار جديد من سِجلّ",
+        body: "افتح التطبيق للاطلاع على التفاصيل",
+      },
       android: {
         priority: "HIGH",
-        ttl: "86400s",
+        ttl: "300s",
+        notification: {
+          channel_id: "sijil_updates_v3",
+          icon: "sijil_notification",
+          sound: "notification",
+          tag: "sijil-" + row.notice,
+          visibility: "PRIVATE",
+          notification_priority: "PRIORITY_HIGH",
+          default_vibrate_timings: true,
+        },
         restricted_package_name: row.manager
           ? "iq.sijil.manager"
           : "iq.sijil.worker",
       },
-      // A data message cannot display stale private details after logout. The
-      // recipient authenticates again to obtain the contents from the inbox.
+      // In the foreground onMessageReceived still validates the binding.
       data: { binding: row.binding, seq: String(row.notice) },
     },
   };

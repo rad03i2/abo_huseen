@@ -3,9 +3,51 @@ import assert from "node:assert/strict";
 import { randomUUID as id, generateKeyPairSync } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
-import { deviceAction, dispatch } from "../supabase/functions/sijil/push.mjs";
+import {
+  deviceAction,
+  dispatch,
+  envelope,
+} from "../supabase/functions/sijil/push.mjs";
 import { makeSender } from "../supabase/functions/sijil/fcm.mjs";
 import { serve } from "../supabase/functions/sijil/service.mjs";
+
+test("both Android apps get an OS-displayable alert without ledger or chat details", async () => {
+  for (const manager of [true, false]) {
+    const row = {
+      manager,
+      binding: id(),
+      notice: 17,
+      token: id(),
+      title: "secret sender",
+      body: "secret body",
+      amount: 81234,
+    };
+    const { message } = envelope(row);
+    assert.equal(message.android.priority, "HIGH");
+    assert.equal(
+      message.android.restricted_package_name,
+      manager ? "iq.sijil.manager" : "iq.sijil.worker",
+    );
+    assert.deepEqual(message.data, { binding: row.binding, seq: "17" });
+    assert.deepEqual(message.notification, {
+      title: "إشعار جديد من سِجلّ",
+      body: "افتح التطبيق للاطلاع على التفاصيل",
+    });
+    assert.equal(message.android.notification.channel_id, "sijil_updates_v3");
+    assert.equal(message.android.notification.visibility, "PRIVATE");
+    assert.equal(message.android.notification.sound, "notification");
+    assert.equal(message.android.notification.tag, "sijil-17");
+    assert.equal(
+      message.android.notification.tag,
+      envelope(row).message.android.notification.tag,
+    );
+    assert.notEqual(
+      message.android.notification.tag,
+      envelope({ ...row, notice: 18 }).message.android.notification.tag,
+    );
+    assert.doesNotMatch(JSON.stringify(message), /secret|:81234/);
+  }
+});
 
 test("device actions require an authenticated unexpired session", async () => {
   const user = { name: "test", uid: id(), sessions: [], attempts: 0 };
@@ -119,6 +161,7 @@ test("transactional delivery, no cross-account details, rotated token, retry, re
     await dispatch(sql, send);
     assert.equal(received.length, 1);
     assert.equal(received[0].token, rotated);
+    assert.equal(received[0].android.notification.tag, "sijil-" + seq);
     assert.equal(
       received[0].android.restricted_package_name,
       "iq.sijil.worker",
@@ -134,7 +177,7 @@ test("transactional delivery, no cross-account details, rotated token, retry, re
         .notice.body,
       "private",
     );
-    await add(bob);
+    const managerSeq = await add(bob);
     await dispatch(sql, () => {
       throw Error("timeout");
     });
@@ -143,6 +186,7 @@ test("transactional delivery, no cross-account details, rotated token, retry, re
     assert.equal(received.length, 1);
     await due();
     await dispatch(sql, send);
+    assert.equal(received[1].android.notification.tag, "sijil-" + managerSeq);
     assert.equal(
       received[1].android.restricted_package_name,
       "iq.sijil.manager",

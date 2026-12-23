@@ -53,7 +53,13 @@ open class SijilActivity : FlutterActivity() {
     // that view muted, without changing the device's system-wide sound settings.
     private fun mutePlatformClick(){window.decorView.isSoundEffectsEnabled=false}
     private fun queuePush(){val app=applicationContext;SijilRuntime.io.execute{runCatching{SijilPush.schedule(app)}}}
-    override fun onResume(){super.onResume();mutePlatformClick();SijilRuntime.visible=true;queuePush()}
+    override fun onResume() {
+        val app = applicationContext
+        SijilRuntime.io.execute { runCatching { SijilPush.onResume(app) } }
+        super.onResume()
+        mutePlatformClick()
+        SijilRuntime.visible = true
+    }
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
         if(requestCode==822)queuePush()

@@ -21,6 +21,12 @@ import org.json.JSONObject
 
 internal object SijilPush {
     const val job = 8003
+    // Accessed only on SijilRuntime.io, in order with inbox refreshes.
+    private var resuming = true
+    fun onResume(c: Context) {
+        resuming = true
+        schedule(c)
+    }
     private fun prefs(c: Context) = c.getSharedPreferences("sijil_private", Context.MODE_PRIVATE)
     private fun allowed(c: Context) =
         (Build.VERSION.SDK_INT < 33 || c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
@@ -121,14 +127,19 @@ internal object SijilPush {
             val p = prefs(c)
             val key = "inbox_seen_v8_$project"
             val previous = p.getLong(key, -1L).takeIf { it >= 0 }
-            if (previous != null && items.none { it.seq > previous }) return
+            if (!resuming && previous != null && items.none { it.seq > previous }) return
             val session = JSONObject(SijilRuntime.load(c) ?: return)
             if (session.getJSONObject("auth").optString("username") != username ||
                 session.optString("project") != project) return
             val allowed = enabled(c)
-            val state = observeNotices(previous, items, p.getString("delivered", "").orEmpty()) { id, details ->
+            val tags = c.getSystemService(NotificationManager::class.java)
+                ?.activeNotifications?.mapNotNull { it.tag }?.toSet().orEmpty()
+            val state = observeNotices(
+                previous, items, p.getString("delivered", "").orEmpty(), resuming, tags
+            ) { id, details ->
                 allowed && SijilRuntime.notify(c, details.title, details.body, id)
             }
+            resuming = false
             p.edit().putLong(key, state.through).putString("delivered", state.recent).apply()
         }
     }

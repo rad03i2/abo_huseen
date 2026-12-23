@@ -70,6 +70,14 @@ fun main() {
             true
         }
     check(sync(null).through == 6L && updates.isEmpty()) // no replay at first login
+    val returned = observeNotices(0L, mailbox, "", resuming = true) { _, _ ->
+        error("background notifications must not ring again on resume")
+    }
+    check(returned.through == 6L)
+    val tagged = observeNotices(0L, mailbox, "", trayTags = setOf("sijil-5")) { _, _ ->
+        error("already displayed by the system")
+    }
+    check(tagged.through == 6L && tagged.recent == "5")
     val delivery = sync(0L)
     check(updates == listOf(10005) && delivery.through == 6L)
     check(sync(6L).through == 6L && updates.size == 1)

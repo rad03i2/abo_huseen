@@ -22,6 +22,7 @@ private fun List<Long>.encodeHistory() = takeLast(128).joinToString(",")
 
 internal fun observeNotices(
     previous: Long?, notices: List<InboxNotice>, delivered: String,
+    resuming: Boolean = false, trayTags: Set<String> = emptySet(),
     post: (Int, Details) -> Boolean
 ): InboxState {
     val newest = maxOf(previous ?: 0L, notices.maxOfOrNull { it.seq } ?: 0L)
@@ -30,7 +31,10 @@ internal fun observeNotices(
     val recent = history(delivered).toMutableList()
     for (item in notices.sortedBy { it.seq }) {
         if (item.read || item.seq <= previous || item.seq in recent) continue
-        if (post(notificationId(item.seq), item.details)) recent.add(item.seq)
+        // FCM posts directly to the system tray in the background. Do not
+        // ring again after a notification was opened or dismissed.
+        if ("sijil-" + item.seq in trayTags) recent.add(item.seq)
+        else if (!resuming && post(notificationId(item.seq), item.details)) recent.add(item.seq)
     }
     return InboxState(newest, recent.encodeHistory())
 }
