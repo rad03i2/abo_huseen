@@ -64,7 +64,7 @@ internal object SijilRuntime {
         val stored=Base64.encodeToString(cipher.iv,Base64.NO_WRAP)+":"+Base64.encodeToString(cipher.doFinal(text.toByteArray(Charsets.UTF_8)),Base64.NO_WRAP)
         val editor=prefs(c).edit().putString("session",stored)
         if (old != name) {
-            editor.remove("binding").remove("registered").remove("delivered").remove("observed")
+            editor.remove("binding").remove("registered").remove("registered_v8").remove("delivered").remove("observed")
             prefs(c).all.keys.filter { it.startsWith("inbox_seen_") }.forEach { editor.remove(it) }
             runCatching { c.getSystemService(NotificationManager::class.java)?.cancelAll() }
         }

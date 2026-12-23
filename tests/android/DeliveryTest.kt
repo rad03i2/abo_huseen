@@ -59,6 +59,33 @@ fun main() {
         receive(data)
         check(events == first)
     }
+    val unseen = InboxNotice(5L, false, Details("new", "private"))
+    val read = InboxNotice(6L, true, Details("read", "private"))
+    val mailbox = listOf(read, unseen)
+    val updates = mutableListOf<Int>()
+    fun sync(previous: Long?, recent: String = "") =
+        observeNotices(previous, mailbox, recent) { id, details ->
+            check(details.title == "new")
+            updates.add(id)
+            true
+        }
+    check(sync(null).through == 6L && updates.isEmpty()) // no replay at first login
+    val delivery = sync(0L)
+    check(updates == listOf(10005) && delivery.through == 6L)
+    check(sync(6L).through == 6L && updates.size == 1)
+    Phone().apply {
+        recent = delivery.recent
+        receive(data)
+        check(events.isEmpty()) // late FCM after inbox sync
+    }
+    Phone().apply {
+        receive(data)
+        sync(0L, recent)
+        check(updates.size == 1) // inbox sync after FCM
+    }
+    sync(0L, "local/5") // pre-upgrade deduplication keys
+    check(updates.size == 1)
+    check(sync(9L).through == 9L)
     val pkg = "iq.sijil.worker"
     check(migrateSound(pkg, "android.resource://$pkg/2131623937"))
     check(!migrateSound(pkg, null))

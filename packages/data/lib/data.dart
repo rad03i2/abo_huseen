@@ -83,6 +83,17 @@ class Session extends ChangeNotifier {
     if(id==null||!active)throw 'اختر المشروع أولاً';
     final result=await call({'action':action,'project':id,'args':args});
     if(epoch==generation&&!_disposed&&id==project['id']&&serial==_commSerial&&args['beforeMessage']==null&&args['beforeNotice']==null){
+      if (result['project'] == id &&
+          result['username'] == auth['username'] &&
+          result['notices'] is List) {
+        unawaited(
+          runtime.invokeMethod<void>('observeInbox', {
+            'project': id,
+            'username': result['username'],
+            'notices': result['notices'],
+          }).catchError((_) {}),
+        );
+      }
       communication=result;_tell();
     }
     return result;

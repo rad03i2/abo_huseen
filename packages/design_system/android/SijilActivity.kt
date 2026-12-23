@@ -138,6 +138,10 @@ open class SijilActivity : FlutterActivity() {
               "saveSession"->{val value=call.arguments as String;background(result){SijilRuntime.save(app,value);null}}
               "clearSession"->background(result){SijilRuntime.clear(app);null}
               "sound"->{effects?.play(call.arguments as String);result.success(null)}
+              "observeInbox" -> {
+                val inbox = call.arguments as Map<*, *>
+                background(result) { SijilPush.observeInbox(app, inbox); null }
+              }
               "testNotification" -> background(result) { SijilRuntime.testNotification(app) }
               "notificationSettings" -> {
                 try {

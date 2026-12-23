@@ -9,6 +9,32 @@ internal fun migrateSound(pkg: String, sound: String?): Boolean {
 
 internal data class Details(val title: String, val body: String)
 
+internal data class InboxNotice(val seq: Long, val read: Boolean, val details: Details)
+internal data class InboxState(val through: Long, val recent: String)
+
+// Inbox sequence numbers are global. Account switches clear the history.
+// Build 7 used binding/seq, which must also suppress a repeated alert after upgrade.
+private fun history(keys: String) =
+    keys.split(',').mapNotNull { it.substringAfterLast('/').toLongOrNull() }
+
+private fun notificationId(seq: Long) = (seq % 1000000000L).toInt() + 10000
+private fun List<Long>.encodeHistory() = takeLast(128).joinToString(",")
+
+internal fun observeNotices(
+    previous: Long?, notices: List<InboxNotice>, delivered: String,
+    post: (Int, Details) -> Boolean
+): InboxState {
+    val newest = maxOf(previous ?: 0L, notices.maxOfOrNull { it.seq } ?: 0L)
+    // First sync establishes the baseline. Never replay the account's old ledger.
+    if (previous == null || newest == previous) return InboxState(newest, delivered)
+    val recent = history(delivered).toMutableList()
+    for (item in notices.sortedBy { it.seq }) {
+        if (item.read || item.seq <= previous || item.seq in recent) continue
+        if (post(notificationId(item.seq), item.details)) recent.add(item.seq)
+    }
+    return InboxState(newest, recent.encodeHistory())
+}
+
 // Keep the account checks and notification operations atomic with logout.
 // Only the bounded, authenticated network request runs outside the lock.
 internal abstract class NoticeDelivery(private val lock: Any) {
@@ -24,13 +50,12 @@ internal abstract class NoticeDelivery(private val lock: Any) {
     fun receive(data: Map<String, String>) {
         val binding = data["binding"] ?: return
         val seq = data["seq"]?.toLongOrNull()?.takeIf { it > 0 } ?: return
-        val key = "$binding/$seq"
-        val id = (seq % 1000000000L).toInt() + 10000
+        val id = notificationId(seq)
         val saved = synchronized(lock) {
             val session = sessionFor(binding) ?: return
-            val recent = delivered().split(',').filter { it.isNotEmpty() }
-            if (key in recent || !show(id)) return
-            remember((recent.takeLast(127) + key).joinToString(","))
+            val recent = history(delivered())
+            if (seq in recent || !show(id)) return
+            remember((recent + seq).encodeHistory())
             session
         }
         // Offline: keep the generic alert. Explicitly absent: already read or revoked.

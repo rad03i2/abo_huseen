@@ -31,7 +31,7 @@ internal object SijilPush {
     fun setEnabled(c: Context, active: Boolean) {
         if (active) check(allowed(c))
         synchronized(SijilRuntime) {
-            val change = prefs(c).edit().putBoolean("push_enabled", active).remove("registered")
+            val change = prefs(c).edit().putBoolean("push_enabled", active).remove("registered_v8")
             if (!active) {
                 change.remove("binding")
                 c.getSystemService(NotificationManager::class.java)?.cancelAll()
@@ -47,10 +47,11 @@ internal object SijilPush {
         if (scheduler.getPendingJob(8001) != null) scheduler.cancel(8001)
         val p = prefs(c)
         if (!p.contains("session")) return
-        if (force) p.edit().remove("registered").apply()
+        if (force) p.edit().remove("registered_v8").apply()
         val active = enabled(c)
         if (!force && !active && !p.contains("binding")) return
-        val age = System.currentTimeMillis() - p.getLong("registered", 0L)
+        // Reconfirm the server binding once after upgrading from build 7.
+        val age = System.currentTimeMillis() - p.getLong("registered_v8", 0L)
         if (!force && active && p.contains("binding") && age in 0L..(24L*3600000L)) return
         if (!force && scheduler.getPendingJob(job) != null) return
         scheduler.schedule(JobInfo.Builder(job, ComponentName(c, PushRegistration::class.java))
@@ -97,9 +98,38 @@ internal object SijilPush {
             val change = prefs(c).edit()
             if (active) {
                 change.putString("binding", response.getString("binding"))
-                    .putLong("registered", System.currentTimeMillis())
-            } else change.remove("binding").remove("registered")
+                    .putLong("registered_v8", System.currentTimeMillis())
+            } else change.remove("binding").remove("registered_v8")
             return change.commit()
+        }
+    }
+
+    // Authenticated Realtime/poll refreshes can beat (or replace) a delayed push.
+    // Serialize both routes with logout and share the same delivery history.
+    fun observeInbox(c: Context, data: Map<*, *>) {
+        val project = data["project"] as? String ?: return
+        val username = data["username"] as? String ?: return
+        val rows = data["notices"] as? List<*> ?: return
+        val items = rows.mapNotNull { raw ->
+            val row = raw as? Map<*, *> ?: return@mapNotNull null
+            val seq = (row["seq"] as? Number)?.toLong()?.takeIf { it > 0 } ?: return@mapNotNull null
+            val title = row["title"] as? String ?: return@mapNotNull null
+            val body = row["body"] as? String ?: return@mapNotNull null
+            InboxNotice(seq, row["read"] != false, Details(title, body))
+        }
+        synchronized(SijilRuntime) {
+            val p = prefs(c)
+            val key = "inbox_seen_v8_$project"
+            val previous = p.getLong(key, -1L).takeIf { it >= 0 }
+            if (previous != null && items.none { it.seq > previous }) return
+            val session = JSONObject(SijilRuntime.load(c) ?: return)
+            if (session.getJSONObject("auth").optString("username") != username ||
+                session.optString("project") != project) return
+            val allowed = enabled(c)
+            val state = observeNotices(previous, items, p.getString("delivered", "").orEmpty()) { id, details ->
+                allowed && SijilRuntime.notify(c, details.title, details.body, id)
+            }
+            p.edit().putLong(key, state.through).putString("delivered", state.recent).apply()
         }
     }
 
