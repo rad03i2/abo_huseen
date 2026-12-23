@@ -42,7 +42,9 @@ jobs:
           test -n "$SIJIL_GOOGLE_SERVICES_JSON"
           for role in manager worker; do
             printf '%s' "$SIJIL_GOOGLE_SERVICES_JSON" | jq -e --arg pkg "iq.sijil.$role" '
-              if (.project_info.project_number and (.client | any(.client_info.android_client_info.package_name == $pkg)) and (has("private_key") | not))
+              if (.project_info.project_number == "8247694151" and .project_info.project_id == "sijil-abu-hussein"
+                and (.client | any(.client_info.android_client_info.package_name == $pkg and (.api_key[0].current_key | length > 0)))
+                and (has("private_key") | not))
               then . else error("Missing Android client configuration") end
             ' > "apps/$role/android/app/google-services.json"
           done
@@ -133,4 +135,4 @@ jobs:
             echo "Release already exists. Increment both application versions for a new release."
             exit 0
           fi
-          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk --target "$GITHUB_SHA" --title "Sijil $version" --notes "جلسة محفوظة، يوميات محسّنة، أصوات وإشعارات، تحديث التطبيقين." --latest
+          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk --target "$GITHUB_SHA" --title "Sijil $version" --notes "إشعارات Firebase للمدير والعامل مع إيقاف خدمة المتابعة المستمرة. افتح التطبيق مرة بعد التحديث واسمح بالإشعارات، وستبقى التفاصيل في جرس الإشعارات." --latest

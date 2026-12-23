@@ -121,6 +121,10 @@ export async function serve(store, q) {
     await store.save(u);
     return {};
   }
+  if (op === "pushVerify") {
+    check(!u.worker && store.device, "للمدير فقط");
+    return { validatePush: true };
+  }
   if (["pushRegister", "pushDisable", "pushNotice"].includes(op)) {
     check(store.device && store.sessionId, "الإشعارات متاحة في النسخة السحابية");
     return await store.device(u, store.sessionId(q.token), op, a);

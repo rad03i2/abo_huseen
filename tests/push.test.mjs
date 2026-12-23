@@ -30,6 +30,16 @@ test("device actions require an authenticated unexpired session", async () => {
     role: "manager",
     args: { username: "test", password: "test" },
   });
+  assert.deepEqual(
+    await serve(store, { ...q, token: "valid", action: "pushVerify" }),
+    { validatePush: true },
+  );
+  user.worker = id();
+  await assert.rejects(
+    serve(store, { ...q, token: "valid", action: "pushVerify" }),
+    /للمدير/,
+  );
+  delete user.worker;
   await serve(store, { ...q, token: "valid" });
   await serve(store, { ...q, token: "valid", action: "logout" });
   await assert.rejects(
@@ -196,4 +206,10 @@ test("mock HTTP v1 uses cached OAuth, retries outages, drops only explicitly inv
   for (const state of ["sent", "retry", "unregistered", "retry", "sent"])
     assert.equal(await sender({}), state);
   assert.equal(auth, 2);
+  assert.throws(
+    () => makeSender(JSON.stringify(conf), fetch, "wrong-project"),
+    /Invalid FCM/,
+  );
+  statuses.push(200);
+  assert.equal(await sender({ validate_only: true }), "validated");
 });

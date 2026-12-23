@@ -11,14 +11,34 @@ declare const EdgeRuntime: { waitUntil: (task: Promise<void>) => void };
 const credential = Deno.env.get("SIJIL_FCM_SERVICE_ACCOUNT");
 let sender: ReturnType<typeof makeSender> | undefined;
 let nextCheck = 0;
+let verifiedUntil = 0;
+function pushSender() {
+  if (!credential) throw Error("FCM not configured");
+  return sender ??= makeSender(credential, fetch, "sijil-abu-hussein");
+}
+// Fixed dry run. No user-provided destination or message, no real delivery.
+async function validatePush() {
+  if (!credential) return { push: "not-configured" };
+  if (verifiedUntil > Date.now()) return { push: "validated" };
+  try {
+    const status = await pushSender()({
+      validate_only: true,
+      message: { topic: "sijil-configuration-check", data: { check: "1" } },
+    });
+    if (status === "validated") verifiedUntil = Date.now() + 300000;
+    return { push: status };
+  } catch {
+    return { push: "configuration-unavailable" };
+  }
+}
 // Run only after the ledger transaction commits. Writes wake the queue
 // immediately. Other authenticated activity also picks up due retries.
 async function flushPush() {
   try {
     if (!credential) return;
-    sender ??= makeSender(credential);
+    const deliver = pushSender();
     for (let batch = 0; batch < 5; batch++) {
-      if (await dispatch(pool, sender) < 20) break;
+      if (await dispatch(pool, deliver) < 20) break;
     }
   } catch {
     console.warn("Push delivery deferred");
@@ -188,6 +208,7 @@ Deno.serve(async (request) => {
       };
       return await serve(store, q);
     });
+    if (q.action === "pushVerify" && result?.validatePush === true) return response(await validatePush());
     if (credential && !result?.error && (notify || Date.now() >= nextCheck)) {
       nextCheck = Date.now() + 60000;
       const task = flushPush();

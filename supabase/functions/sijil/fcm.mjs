@@ -6,10 +6,11 @@ const encode = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
 
 // HTTP v1 service-account exchange. Only the edge runtime has the credential.
 // Never trust URLs from the credential or send application data to OAuth.
-export function makeSender(json, http = fetch) {
+export function makeSender(json, http = fetch, expectedProject = "") {
   const account = JSON.parse(json);
   if (
     account.type !== "service_account" ||
+    (expectedProject && account.project_id !== expectedProject) ||
     !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(account.project_id) ||
     !account.client_email?.endsWith(".gserviceaccount.com") ||
     !account.private_key
@@ -76,6 +77,7 @@ export function makeSender(json, http = fetch) {
       body: JSON.stringify(payload),
     });
     const response = await result.json().catch(() => null);
+    if (result.ok && payload.validate_only === true) return "validated";
     if (result.ok && response?.name) return "sent";
     if (result.status === 401 && auth === bearer) expires = 0;
     if (
