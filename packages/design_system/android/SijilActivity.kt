@@ -138,6 +138,16 @@ open class SijilActivity : FlutterActivity() {
               "saveSession"->{val value=call.arguments as String;background(result){SijilRuntime.save(app,value);null}}
               "clearSession"->background(result){SijilRuntime.clear(app);null}
               "sound"->{effects?.play(call.arguments as String);result.success(null)}
+              "testNotification" -> background(result) { SijilRuntime.testNotification(app) }
+              "notificationSettings" -> {
+                try {
+                    startActivity(SijilRuntime.notificationSettings(app))
+                } catch (_: ActivityNotFoundException) {
+                    startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:$packageName")))
+                }
+                result.success(null)
+              }
               "pushEnabled"->background(result){SijilPush.enabled(app)}
               "pushToggle"->{
                 val enable=call.arguments==true

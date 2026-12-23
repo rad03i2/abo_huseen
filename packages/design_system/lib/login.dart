@@ -62,7 +62,9 @@ class _Login extends State<Login> {
                     children: [
                       art(manager ? 'role_manager' : 'role_worker', 70),
                       const SizedBox(width: 16),
-                      Expanded(child: title(manager ? 'دخول المدير' : 'دخول العامل')),
+                      Expanded(
+                        child: title(manager ? 'دخول المدير' : 'دخول العامل'),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 24),
@@ -170,19 +172,60 @@ List<Widget> account(BuildContext c, Session s) => [
   if (!demo) ...[
     panel([
       section('إشعارات الهاتف', image: 'alarm_clock'),
-      sub('تنبيهات الحساب ورسائل المجموعة تصل من دون إبقاء التطبيق مفتوحاً. تبقى التفاصيل محفوظة في جرس الإشعارات.'),
+      sub(
+        'تنبيهات الحساب ورسائل المجموعة تصل من دون إبقاء التطبيق مفتوحاً. تبقى التفاصيل محفوظة في جرس الإشعارات.',
+      ),
       tile('تفعيل الإشعارات على هذا الهاتف', () async {
         try {
           await runtime.invokeMethod<void>('pushToggle', true);
-          if (c.mounted) message(c, 'تم طلب ربط الهاتف. يحتاج التسجيل إلى الإنترنت.');
+          if (c.mounted)
+            message(c, 'تم طلب ربط الهاتف. يحتاج التسجيل إلى الإنترنت.');
         } catch (_) {
-          if (c.mounted) message(c, 'اسمح بالإشعارات في إعدادات الهاتف ثم حاول مجدداً.');
+          if (c.mounted)
+            message(c, 'اسمح بالإشعارات في إعدادات الهاتف ثم حاول مجدداً.');
         }
       }),
+      if (Theme.of(c).platform == TargetPlatform.android) ...[
+        tile(
+          'اختبار صوت الإشعار',
+          () async {
+            try {
+              final status = await runtime.invokeMethod<String>(
+                'testNotification',
+              );
+              if (!c.mounted) return;
+              message(c, switch (status) {
+                'sent' =>
+                  'طُلب تنبيه تجريبي. إذا لم تسمع النغمة، راجع مستوى صوت الإشعارات ووضع عدم الإزعاج.',
+                'silent' =>
+                  'قناة الإشعارات صامتة. يمكنك تغيير الصوت من الإعدادات.',
+                'blocked' => 'قناة الإشعارات محظورة في إعدادات الهاتف.',
+                _ =>
+                  'فعّل إشعارات هذا الهاتف واسمح بها في إعدادات النظام أولاً.',
+              });
+            } catch (_) {
+              if (c.mounted) message(c, 'تعذّر اختبار الإشعار على هذا الهاتف.');
+            }
+          },
+          detail: 'اختبار محلي بلا إنترنت أو تغيير في الحساب',
+        ),
+        link('إعدادات صوت الإشعارات', () async {
+          try {
+            await runtime.invokeMethod<void>('notificationSettings');
+          } catch (_) {
+            if (c.mounted)
+              message(c, 'افتح إعدادات الهاتف ثم إشعارات التطبيق.');
+          }
+        }),
+      ],
       link('إيقاف إشعارات هذا الهاتف', () async {
         try {
           await runtime.invokeMethod<void>('pushToggle', false);
-          if (c.mounted) message(c, 'توقفت تنبيهات الهاتف. يمكنك متابعة الإشعارات داخل التطبيق.');
+          if (c.mounted)
+            message(
+              c,
+              'توقفت تنبيهات الهاتف. يمكنك متابعة الإشعارات داخل التطبيق.',
+            );
         } catch (_) {
           if (c.mounted) message(c, 'تعذّر إيقاف الإشعارات. حاول مجدداً.');
         }

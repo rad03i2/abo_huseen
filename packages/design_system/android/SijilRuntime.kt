@@ -106,6 +106,31 @@ internal object SijilRuntime {
         return updatesChannel
     }
 
+    // Use the real channel, not SoundPool, so Android's mute and DND settings apply.
+    @Synchronized fun testNotification(c: Context): String {
+        if (!SijilPush.enabled(c)) return "disabled"
+        val manager = checkNotNull(c.getSystemService(NotificationManager::class.java))
+        val silent = if (Build.VERSION.SDK_INT >= 26) {
+            val current = checkNotNull(manager.getNotificationChannel(channel(c)))
+            if (current.importance == NotificationManager.IMPORTANCE_NONE) return "blocked"
+            current.sound == null || current.importance < NotificationManager.IMPORTANCE_DEFAULT
+        } else false
+        // The real inbox uses IDs starting at 10000.
+        if (!notify(c, "اختبار صوت سِجلّ", "تنبيه تجريبي على هذا الهاتف فقط", 8004)) return "blocked"
+        return if (silent) "silent" else "sent"
+    }
+
+    fun notificationSettings(c: Context): Intent {
+        val settings = android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+        if (Build.VERSION.SDK_INT < 26) return Intent(settings, Uri.parse("package:${c.packageName}"))
+        val enabled = c.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
+        val intent = if (enabled) {
+            Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, channel(c))
+        } else Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        return intent.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, c.packageName)
+    }
+
     fun notify(c: Context, title: String, body: String, id: Int, update: Boolean = false): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
             c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
