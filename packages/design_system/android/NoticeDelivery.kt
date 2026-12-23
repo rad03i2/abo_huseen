@@ -1,0 +1,44 @@
+package iq.sijil.common
+
+// Only the old app-supplied, numeric resource URI needs replacing.
+// Null (silent) and user-selected tones must keep their original channel.
+internal fun migrateSound(pkg: String, sound: String?): Boolean {
+    val prefix = "android.resource://$pkg/"
+    return sound != null && sound.startsWith(prefix) && sound.removePrefix(prefix).toIntOrNull() != null
+}
+
+internal data class Details(val title: String, val body: String)
+
+// Keep the account checks and notification operations atomic with logout.
+// Only the bounded, authenticated network request runs outside the lock.
+internal abstract class NoticeDelivery(private val lock: Any) {
+    protected abstract fun sessionFor(binding: String): String?
+    protected abstract fun delivered(): String
+    protected abstract fun remember(keys: String)
+    protected abstract fun show(id: Int): Boolean
+    protected abstract fun fetch(saved: String, binding: String, seq: Long): Details?
+    protected abstract fun isActive(id: Int): Boolean
+    protected abstract fun replace(id: Int, details: Details)
+    protected abstract fun cancel(id: Int)
+
+    fun receive(data: Map<String, String>) {
+        val binding = data["binding"] ?: return
+        val seq = data["seq"]?.toLongOrNull()?.takeIf { it > 0 } ?: return
+        val key = "$binding/$seq"
+        val id = (seq % 1000000000L).toInt() + 10000
+        val saved = synchronized(lock) {
+            val session = sessionFor(binding) ?: return
+            val recent = delivered().split(',').filter { it.isNotEmpty() }
+            if (key in recent || !show(id)) return
+            remember((recent.takeLast(127) + key).joinToString(","))
+            session
+        }
+        // Offline: keep the generic alert. Explicitly absent: already read or revoked.
+        val details = runCatching { fetch(saved, binding, seq) }.getOrElse { return }
+        synchronized(lock) {
+            if (sessionFor(binding) != saved) return
+            if (details == null) cancel(id)
+            else if (isActive(id)) replace(id, details)
+        }
+    }
+}

@@ -30,7 +30,8 @@ import javax.crypto.spec.GCMParameterSpec
 
 internal object SijilRuntime {
     fun statusIcon(c:Context):Int = c.resources.getIdentifier("sijil_notification","drawable",c.packageName).takeIf { it != 0 } ?: android.R.drawable.ic_dialog_info
-    private const val channel = "sijil_updates_v2"
+    private const val legacyChannel = "sijil_updates_v2"
+    private const val updatesChannel = "sijil_updates_v3"
     private const val alias = "sijil_session_v2"
     @Volatile var visible = false
     // Keystore, durable preference writes and JSON observation never run on
@@ -77,27 +78,51 @@ internal object SijilRuntime {
         runCatching{c.getSystemService(JobScheduler::class.java)?.cancel(8001)}
         runCatching{c.getSystemService(NotificationManager::class.java)?.cancelAll()}
     }
-    fun channel(c:Context) {
-        if(Build.VERSION.SDK_INT>=26) {
-            val sound=Uri.parse("android.resource://${c.packageName}/"+c.resources.getIdentifier("notification","raw",c.packageName))
-            c.getSystemService(NotificationManager::class.java)?.createNotificationChannel(NotificationChannel(channel,"تحديثات سجل",NotificationManager.IMPORTANCE_HIGH).apply {
-                description="اليوميات والدفعات والتغييرات في الحساب"
-                enableVibration(true);vibrationPattern=longArrayOf(0,200,100,220)
-                setSound(sound,AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build())
-                lockscreenVisibility=Notification.VISIBILITY_PRIVATE
-            })
-        }
+    private fun tone(c: Context) = Uri.parse("android.resource://${c.packageName}/raw/notification")
+
+    fun channel(c: Context): String {
+        if (Build.VERSION.SDK_INT < 26) return updatesChannel
+        val manager = checkNotNull(c.getSystemService(NotificationManager::class.java))
+        if (manager.getNotificationChannel(updatesChannel) != null) return updatesChannel
+        val old = manager.getNotificationChannel(legacyChannel)
+        if (old != null && (old.importance < NotificationManager.IMPORTANCE_DEFAULT ||
+                !migrateSound(c.packageName, old.sound?.toString()))) return legacyChannel
+
+        // Android freezes the sound URI when the channel is created. Keep the old
+        // channel intact, and use the resource name across future APK upgrades.
+        val importance = old?.importance ?: NotificationManager.IMPORTANCE_HIGH
+        manager.createNotificationChannel(NotificationChannel(updatesChannel, "تنبيهات سِجلّ", importance).apply {
+            description = "اليوميات والدفعات وتغييرات الحساب ورسائل المجموعة"
+            vibrationPattern = old?.vibrationPattern ?: longArrayOf(0, 200, 100, 220)
+            enableVibration(old?.shouldVibrate() ?: true)
+            setSound(tone(c), AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build())
+            lockscreenVisibility = old?.lockscreenVisibility ?: Notification.VISIBILITY_PRIVATE
+            if (old != null) {
+                setShowBadge(old.canShowBadge())
+                enableLights(old.shouldShowLights())
+                lightColor = old.lightColor
+            }
+        })
+        return updatesChannel
     }
-    fun notify(c:Context,title:String,body:String,id:Int) {
-        if(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return
-        channel(c)
-        val launch=c.packageManager.getLaunchIntentForPackage(c.packageName)?:return
-        val pending=PendingIntent.getActivity(c,0,launch,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val b=if(Build.VERSION.SDK_INT>=26)Notification.Builder(c,channel)else Notification.Builder(c)
-        b.setSmallIcon(statusIcon(c)).setContentTitle(title).setContentText(body).setStyle(Notification.BigTextStyle().bigText(body))
-            .setContentIntent(pending).setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE).setPriority(Notification.PRIORITY_HIGH)
-        if(Build.VERSION.SDK_INT<26) b.setSound(Uri.parse("android.resource://${c.packageName}/"+c.resources.getIdentifier("notification","raw",c.packageName)))
-        c.getSystemService(NotificationManager::class.java)?.notify(id,b.build())
+
+    fun notify(c: Context, title: String, body: String, id: Int, update: Boolean = false): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
+        val manager = c.getSystemService(NotificationManager::class.java) ?: return false
+        val channelId = channel(c)
+        if (Build.VERSION.SDK_INT >= 26 &&
+            manager.getNotificationChannel(channelId)?.importance == NotificationManager.IMPORTANCE_NONE) return false
+        val launch = c.packageManager.getLaunchIntentForPackage(c.packageName) ?: return false
+        val pending = PendingIntent.getActivity(c, 0, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(c, channelId) else Notification.Builder(c)
+        b.setSmallIcon(statusIcon(c)).setContentTitle(title).setContentText(body)
+            .setStyle(Notification.BigTextStyle().bigText(body)).setOnlyAlertOnce(update)
+            .setContentIntent(pending).setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPriority(Notification.PRIORITY_HIGH)
+        if (Build.VERSION.SDK_INT < 26 && !update) b.setSound(tone(c))
+        manager.notify(id, b.build())
+        return true
     }
 }
 

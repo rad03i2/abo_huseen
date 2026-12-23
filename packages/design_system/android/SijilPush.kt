@@ -103,30 +103,35 @@ internal object SijilPush {
         }
     }
 
-    // The server sends only a binding and sequence. Never trust remote text
-    // or a remote URL. Re-check the local account after the bounded fetch.
     fun receive(c: Context, data: Map<String, String>) {
-        val binding = data["binding"] ?: return
-        val seq = data["seq"]?.toLongOrNull()?.takeIf { it > 0 } ?: return
-        val key = "$binding/$seq"
         val p = prefs(c)
-        fun valid() = enabled(c) && binding == p.getString("binding", null)
-            && p.getString("delivered", "").orEmpty().split(',').none { it == key }
-        if (!valid()) return
-        val saved = SijilRuntime.load(c) ?: return
-        val response = runCatching {
-            call(saved, "pushNotice", JSONObject().put("binding", binding).put("seq", seq), true)
-        }.getOrNull()
-        if (response?.has("notice") == true && response.isNull("notice")) return
-        val notice = response?.optJSONObject("notice")
-        synchronized(SijilRuntime) {
-            if (!valid() || SijilRuntime.load(c) == null) return
-            val title = notice?.optString("title") ?: "إشعار جديد من سِجلّ"
-            val body = notice?.optString("body") ?: "افتح التطبيق للاطلاع على التفاصيل"
-            SijilRuntime.notify(c, title, body, (seq % 1000000000L).toInt() + 10000)
-            val recent = p.getString("delivered", "").orEmpty().split(',').takeLast(127)
-            p.edit().putString("delivered", (recent + key).joinToString(",")).commit()
-        }
+        val manager = c.getSystemService(NotificationManager::class.java) ?: return
+        object : NoticeDelivery(SijilRuntime) {
+            override fun sessionFor(binding: String): String? {
+                if (!enabled(c) || binding != p.getString("binding", null)) return null
+                return SijilRuntime.load(c)
+            }
+            override fun delivered() = p.getString("delivered", "").orEmpty()
+            override fun remember(keys: String) {
+                p.edit().putString("delivered", keys).apply()
+            }
+            override fun show(id: Int) = SijilRuntime.notify(
+                c, "إشعار جديد من سِجلّ", "افتح التطبيق للاطلاع على التفاصيل", id
+            )
+            override fun fetch(saved: String, binding: String, seq: Long): Details? {
+                val args = JSONObject().put("binding", binding).put("seq", seq)
+                val response = call(saved, "pushNotice", args, true)
+                check(!response.has("error") && response.has("notice"))
+                if (response.isNull("notice")) return null
+                val notice = response.getJSONObject("notice")
+                return Details(notice.getString("title"), notice.getString("body"))
+            }
+            override fun isActive(id: Int) = manager.activeNotifications.any { it.id == id && it.tag == null }
+            override fun replace(id: Int, details: Details) {
+                SijilRuntime.notify(c, details.title, details.body, id, update = true)
+            }
+            override fun cancel(id: Int) = manager.cancel(id)
+        }.receive(data)
     }
 }
 
