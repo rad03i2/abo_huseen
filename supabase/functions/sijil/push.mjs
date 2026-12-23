@@ -1,0 +1,114 @@
+import { check } from "./rules.mjs";
+
+const cleanId = (x) =>
+  typeof x === "string" &&
+  /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(x);
+
+// user and sessionId come only from service.mjs after Auth verification.
+export async function deviceAction(sql, user, sessionId, action, args) {
+  check(cleanId(sessionId), "أعد تسجيل الدخول لربط الإشعارات");
+  if (action === "pushDisable") {
+    await sql`delete from sijil.push_devices where recipient=${user.uid} and session_id=${sessionId}`;
+    return { enabled: false };
+  }
+  if (action === "pushNotice") {
+    check(
+      cleanId(args.binding) && Number.isSafeInteger(args.seq) && args.seq > 0,
+    );
+    const [notice] = await sql`
+      select i.title,i.body from sijil.inbox i
+      join sijil.push_devices d on i.recipient=d.recipient
+      join sijil.memberships m on m.uid=i.recipient and m.org=i.org
+      where d.binding=${args.binding} and d.session_id=${sessionId} and i.recipient=${user.uid}
+        and i.org=${user.org} and i.seq=${args.seq} and i.read_at is null
+        and (m.worker is null or exists (
+          select from sijil.assignments a join sijil.workers w on w.org=a.org and w.id=a.worker
+          where a.org=i.org and a.project=i.project and a.worker=m.worker
+          and coalesce(w.body->>'archived','false')<>'true'))`;
+    return { notice: notice || null };
+  }
+  const token = args.token;
+  check(
+    action === "pushRegister" &&
+      typeof token === "string" &&
+      /^[A-Za-z0-9:_.-]{32,1024}$/.test(token),
+    "تعذر تسجيل هذا الجهاز للإشعارات",
+  );
+  // Reassign an installation on a shared phone without carrying over its old jobs.
+  await sql`delete from sijil.push_devices where token=${token}
+    and (recipient<>${user.uid} or session_id<>${sessionId})`;
+  const [device] =
+    await sql`insert into sijil.push_devices(recipient,session_id,token)
+    values(${user.uid},${sessionId},${token})
+    on conflict(recipient,session_id) do update set token=excluded.token,renewed=now()
+    returning binding`;
+  return { binding: device.binding };
+}
+
+export function envelope(row) {
+  return {
+    message: {
+      token: row.token,
+      android: {
+        priority: "HIGH",
+        ttl: "86400s",
+        restricted_package_name: row.manager
+          ? "iq.sijil.manager"
+          : "iq.sijil.worker",
+      },
+      // A data message cannot display stale private details after logout. The
+      // recipient authenticates again to obtain the contents from the inbox.
+      data: { binding: row.binding, seq: String(row.notice) },
+    },
+  };
+}
+
+export async function dispatch(sql, send) {
+  // No DB locks during external I/O. Expired leases permit another run after
+  // edge worker shutdown. The Android receiver also deduplicates by notice.
+  const jobs = await sql`with chosen as (
+    select j.notice,j.binding,d.token,m.worker is null as manager,
+      (i.read_at is null and i.created>now()-interval '24 hours'
+       and i.recipient=d.recipient and not m.disabled and not (m.security_state ? 'activation')
+       and exists(select from jsonb_array_elements(m.security_state->'sessions') s
+          where s->>'session'=d.session_id::text
+          and greatest((s->>'expires')::bigint,(s->>'renewableUntil')::bigint)>extract(epoch from now())*1000)
+       and (m.worker is null or exists(
+          select from sijil.assignments a join sijil.workers w on w.org=a.org and w.id=a.worker
+          where a.org=i.org and a.project=i.project and a.worker=m.worker
+            and coalesce(w.body->>'archived','false')<>'true'))) as allowed
+    from sijil.push_jobs j join sijil.inbox i on i.seq=j.notice
+    join sijil.push_devices d on d.binding=j.binding
+    join sijil.memberships m on m.uid=d.recipient and m.org=i.org
+    where j.due<=now() order by j.due,j.notice limit 20 for update of j skip locked
+  )
+  update sijil.push_jobs j set due=now()+interval '90 seconds',attempts=j.attempts+1
+  from chosen c where j.binding=c.binding and j.notice=c.notice
+  returning j.notice,j.binding,j.attempts,c.token,c.manager,c.allowed`;
+  const work = async (row) => {
+    let result = "skip";
+    if (row.allowed && row.attempts <= 8) {
+      try {
+        result = await send(envelope(row));
+      } catch {
+        result = "retry";
+      }
+    }
+    if (result === "unregistered") {
+      await sql`delete from sijil.push_devices where binding=${row.binding} and token=${row.token}`;
+      // A concurrent token rotation leaves the job intact for the new token.
+    } else if (result === "retry" && row.attempts < 8) {
+      const seconds =
+        Math.min(3600, 60 * 2 ** (row.attempts - 1)) +
+        Math.floor(Math.random() * 20);
+      await sql`update sijil.push_jobs set due=now() + ${seconds}::int * interval '1 second'
+        where binding=${row.binding} and notice=${row.notice} and attempts=${row.attempts}`;
+    } else {
+      await sql`delete from sijil.push_jobs where binding=${row.binding} and notice=${row.notice}
+        and attempts=${row.attempts}`;
+    }
+  };
+  for (let n = 0; n < jobs.length; n += 5)
+    await Promise.all(jobs.slice(n, n + 5).map(work));
+  return jobs.length;
+}

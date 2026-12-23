@@ -1,0 +1,199 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID as id, generateKeyPairSync } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { PGlite } from "@electric-sql/pglite";
+import { deviceAction, dispatch } from "../supabase/functions/sijil/push.mjs";
+import { makeSender } from "../supabase/functions/sijil/fcm.mjs";
+import { serve } from "../supabase/functions/sijil/service.mjs";
+
+test("device actions require an authenticated unexpired session", async () => {
+  const user = { name: "test", uid: id(), sessions: [], attempts: 0 };
+  const session = id();
+  const calls = [];
+  const store = {
+    find: async () => user,
+    verify: async () => "valid",
+    save: async () => {},
+    valid: async () => true,
+    sessionId: () => session,
+    device: async (u, s) => calls.push([u.uid, s]),
+  };
+  const q = {
+    username: "test",
+    args: { session: id(), recipient: id() },
+    action: "pushRegister",
+  };
+  await assert.rejects(serve(store, { ...q, token: "wrong" }), /انتهت الجلسة/);
+  await serve(store, {
+    action: "login",
+    role: "manager",
+    args: { username: "test", password: "test" },
+  });
+  await serve(store, { ...q, token: "valid" });
+  await serve(store, { ...q, token: "valid", action: "logout" });
+  await assert.rejects(
+    serve(store, { ...q, token: "valid", action: "pushNotice" }),
+    /انتهت الجلسة/,
+  );
+  assert.deepEqual(calls, [[user.uid, session]]);
+});
+
+test("transactional delivery, no cross-account details, rotated token, retry, revocation", async () => {
+  const db = new PGlite();
+  const sql = async (parts, ...params) =>
+    (
+      await db.query(
+        parts.map((p, i) => (i ? "$" + i + p : p)).join(""),
+        params,
+      )
+    ).rows;
+  try {
+    await db.exec(
+      "create role anon;create role authenticated;create schema auth;create table auth.users(id uuid primary key);",
+    );
+    for (const name of [
+      "20261201000000_sijil",
+      "20261220000003_communication",
+      "20261223172927_fcm_outbox",
+    ])
+      await db.exec(
+        await readFile("supabase/migrations/" + name + ".sql", "utf8"),
+      );
+    const org = id(),
+      project = id(),
+      worker = id(),
+      alice = { org, uid: id(), worker },
+      bob = { org, uid: id() },
+      sa = id(),
+      sb = id();
+    await sql`insert into sijil.organizations values(${org},'test')`;
+    await sql`insert into sijil.projects values(${org},${project},'{}')`;
+    await sql`insert into sijil.workers values(${org},${worker},'{}')`;
+    await sql`insert into sijil.assignments values(${org},${project},${worker})`;
+    for (const [u, s] of [
+      [alice, sa],
+      [bob, sb],
+    ]) {
+      await sql`insert into auth.users values(${u.uid})`;
+      await sql`insert into sijil.memberships(uid,org,username,worker,security_state) values(
+        ${u.uid},${org},${u.uid},${u.worker ?? null},${JSON.stringify({ sessions: [{ session: s, expires: Date.now() + 3600000 }] })}::jsonb)`;
+    }
+    const register = (u, s, token) =>
+      deviceAction(sql, u, s, "pushRegister", { token });
+    const add = async (u) =>
+      Number(
+        (
+          await sql`insert into sijil.inbox(org,project,recipient,kind,title,body)
+      values(${org},${project},${u.uid},'payment','دفعة','private') returning seq`
+        )[0].seq,
+      );
+    const count = async () =>
+      Number((await sql`select count(*) as n from sijil.push_jobs`)[0].n);
+    const due = () => sql`update sijil.push_jobs set due=now()`;
+    const { binding } = await register(alice, sa, id());
+    await register(bob, sb, id());
+    await db.exec("begin");
+    await add(alice);
+    await db.exec("rollback");
+    assert.equal(await count(), 0);
+    const seq = await add(alice);
+    const rotated = id();
+    assert.equal((await register(alice, sa, rotated)).binding, binding);
+    const received = [];
+    const send = async ({ message }) => {
+      received.push(message);
+      return "sent";
+    };
+    await dispatch(sql, send);
+    await dispatch(sql, send);
+    assert.equal(received.length, 1);
+    assert.equal(received[0].token, rotated);
+    assert.equal(
+      received[0].android.restricted_package_name,
+      "iq.sijil.worker",
+    );
+    assert.deepEqual(received[0].data, { binding, seq: String(seq) });
+    assert(!JSON.stringify(received).includes("private"));
+    assert.equal(
+      (await deviceAction(sql, bob, sb, "pushNotice", { binding, seq })).notice,
+      null,
+    );
+    assert.equal(
+      (await deviceAction(sql, alice, sa, "pushNotice", { binding, seq }))
+        .notice.body,
+      "private",
+    );
+    await add(bob);
+    await dispatch(sql, () => {
+      throw Error("timeout");
+    });
+    assert.equal(await count(), 1);
+    await dispatch(sql, send);
+    assert.equal(received.length, 1);
+    await due();
+    await dispatch(sql, send);
+    assert.equal(
+      received[1].android.restricted_package_name,
+      "iq.sijil.manager",
+    );
+    await add(alice);
+    await sql`update sijil.inbox set read_at=now()`;
+    await dispatch(sql, send);
+    await add(alice);
+    await sql`delete from sijil.assignments`;
+    await dispatch(sql, send);
+    assert.equal(received.length, 2);
+    await add(alice);
+    await sql`update sijil.memberships set security_state='{"sessions":[]}' where uid=${alice.uid}`;
+    assert.equal(await count(), 0);
+    await add(bob);
+    await dispatch(sql, async () => "unregistered");
+    await add(bob);
+    assert.equal(await count(), 0);
+    await register(bob, sb, id());
+    await add(bob);
+    await deviceAction(sql, bob, sb, "pushDisable", {});
+    assert.equal(await count(), 0);
+    await db.exec("set role authenticated");
+    await assert.rejects(
+      db.query("select * from sijil.push_devices"),
+      /permission denied/,
+    );
+  } finally {
+    await db.close();
+  }
+});
+
+test("mock HTTP v1 uses cached OAuth, retries outages, drops only explicitly invalid devices", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const conf = {
+    project_id: "demo-sijil",
+    client_email: "test@demo-sijil.iam.gserviceaccount.com",
+    type: "service_account",
+    private_key: privateKey.export({ type: "pkcs8", format: "pem" }),
+  };
+  const statuses = [200, 503, 404, 401, 200];
+  let auth = 0;
+  const sender = makeSender(JSON.stringify(conf), async (url, o) => {
+    if (url === "https://oauth2.googleapis.com/token") {
+      ++auth;
+      return Response.json({ access_token: "mock", expires_in: 3600 });
+    }
+    assert.equal(
+      url,
+      "https://fcm.googleapis.com/v1/projects/demo-sijil/messages:send",
+    );
+    assert.equal(o.headers.Authorization, "Bearer mock");
+    const status = statuses.shift();
+    return Response.json(
+      status === 200
+        ? { name: "ok" }
+        : { error: { details: [{ errorCode: "UNREGISTERED" }] } },
+      { status },
+    );
+  });
+  for (const state of ["sent", "retry", "unregistered", "retry", "sent"])
+    assert.equal(await sender({}), state);
+  assert.equal(auth, 2);
+});

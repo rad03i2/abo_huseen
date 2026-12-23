@@ -202,30 +202,6 @@ class _WorkerHome extends State<WorkerHome> {
           ]),
           small,
         ],
-        if (!demo)
-          panel([
-            section('الإشعارات', image: 'alarm_clock'),
-            sub(
-              'شغّل المتابعة بالخلفية حتى يصلك تحديث حسابك عند توفر الإنترنت. قد يوقف Android المتابعة حسب البطارية.',
-            ),
-            button('تشغيل متابعة الإشعارات', () async {
-              try {
-                await runtime.invokeMethod<void>('enableLiveSync');
-                if (c.mounted)
-                  message(c, 'تم طلب تشغيل المتابعة • راجع إشعار النظام');
-              } catch (_) {
-                if (c.mounted) message(c, 'راجع إذن الإشعارات وحاول مجدداً');
-              }
-            }),
-            link('إيقاف المتابعة المستمرة', () async {
-              try {
-                await runtime.invokeMethod<void>('stopLiveSync');
-                if (c.mounted) message(c, 'تم إيقاف المتابعة المستمرة');
-              } catch (_) {
-                if (c.mounted) message(c, 'تعذر إيقاف المتابعة، حاول مجدداً');
-              }
-            }),
-          ]),
         ...account(c, s),
       ],
     });

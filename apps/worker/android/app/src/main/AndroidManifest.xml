@@ -3,8 +3,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <application
         android:allowBackup="false"
@@ -12,8 +11,14 @@
         android:label="العامل"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
-        <service android:name="iq.sijil.common.SijilLiveSync" android:foregroundServiceType="dataSync" android:exported="false"/>
-        <service android:name="iq.sijil.common.SijilSyncJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
+        <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false"/>
+        <meta-data android:name="firebase_analytics_collection_enabled" android:value="false"/>
+        <service android:name="iq.sijil.common.SijilMessaging" android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT"/>
+            </intent-filter>
+        </service>
+        <service android:name="iq.sijil.common.PushRegistration" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
         <provider android:name="iq.sijil.common.SijilUpdateProvider" android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true"/>
         <provider android:name="iq.sijil.common.StatementProvider" android:authorities="${applicationId}.statements" android:exported="false" android:grantUriPermissions="true"/>
         <activity

@@ -4,6 +4,27 @@ import { serve, failure } from "./service.mjs";
 import { check } from "./rules.mjs";
 import { communicate, publishNotices } from "./communication.mjs";
 
+import { deviceAction, dispatch } from "./push.mjs";
+import { makeSender } from "./fcm.mjs";
+
+declare const EdgeRuntime: { waitUntil: (task: Promise<void>) => void };
+const credential = Deno.env.get("SIJIL_FCM_SERVICE_ACCOUNT");
+let sender: ReturnType<typeof makeSender> | undefined;
+let nextCheck = 0;
+// Run only after the ledger transaction commits. Writes wake the queue
+// immediately. Other authenticated activity also picks up due retries.
+async function flushPush() {
+  try {
+    if (!credential) return;
+    sender ??= makeSender(credential);
+    for (let batch = 0; batch < 5; batch++) {
+      if (await dispatch(pool, sender) < 20) break;
+    }
+  } catch {
+    console.warn("Push delivery deferred");
+  }
+}
+
 const env = (name: string) => {
   const value = Deno.env.get(name);
   if (!value) throw Error(name);
@@ -52,6 +73,7 @@ const response = (data: unknown) =>
 Deno.serve(async (request) => {
   if (request.method !== "POST") return new Response(null, { status: 405 });
   let provisioned: string | undefined;
+  let notify = false;
   try {
     const text = await request.text();
     if (text.length > 1000000) return new Response(null, { status: 413 });
@@ -124,7 +146,14 @@ Deno.serve(async (request) => {
             await sql`insert into sijil.memberships(uid,org,username,worker) values(${created.id},${org},${name},${worker}) returning *`;
           return membership(r);
         },
-        async communication(user: Item, query: Item) { return await communicate(sql,user,query); },
+        async device(user: Item, session: string, action: string, args: Item) {
+          check(credential || action === "pushDisable", "إرسال الإشعارات غير مفعّل بعد");
+          return await deviceAction(sql, user, session, action, args);
+        },
+        async communication(user: Item, query: Item) {
+          if (query.action === "chatSend") notify = true;
+          return await communicate(sql, user, query);
+        },
         async load(org: string) {
           const [row] =
             await sql`select version from sijil.organizations where id=${org} for update`;
@@ -154,10 +183,16 @@ Deno.serve(async (request) => {
             );
           await sql`select sijil.post(${user.org},${user.uid},${version},${key},${op.fingerprint},${sql.json(op.result)},${sql.json(delta)})`;
           await publishNotices(sql,db,user,delta);
+          notify = true;
         },
       };
       return await serve(store, q);
     });
+    if (credential && !result?.error && (notify || Date.now() >= nextCheck)) {
+      nextCheck = Date.now() + 60000;
+      const task = flushPush();
+      if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(task);
+    }
     return response(result);
   } catch (e) {
     if (provisioned) {

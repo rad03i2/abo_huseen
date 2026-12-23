@@ -6,6 +6,9 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Keep offline demo builds independent of the cloud project.
+if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
+
 android {
     sourceSets["main"].java.srcDir("../../../../packages/design_system/android")
     sourceSets["main"].res.srcDir("../../../../packages/design_system/android/res")
@@ -26,6 +29,9 @@ android {
         val defines = (project.findProperty("dart-defines") as? String).orEmpty().split(",")
             .map { String(Base64.getDecoder().decode(it)) }
         manifestPlaceholders["localDemo"] = !defines.contains("APP_MODE=SUPABASE")
+        if (defines.contains("APP_MODE=SUPABASE")) {
+            check(project.file("google-services.json").isFile) { "Firebase Android configuration required" }
+        }
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "iq.sijil.worker"
         // You can update the following values to match your application needs.
@@ -60,4 +66,7 @@ flutter {
 }
 
 
-dependencies { implementation("com.squareup.okhttp3:okhttp:4.12.0") }
+dependencies {
+    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
+    implementation("com.google.firebase:firebase-messaging")
+}

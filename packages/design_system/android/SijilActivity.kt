@@ -52,11 +52,11 @@ open class SijilActivity : FlutterActivity() {
     // Flutter delegates SystemSound.click to decorView.playSoundEffect. Keep
     // that view muted, without changing the device's system-wide sound settings.
     private fun mutePlatformClick(){window.decorView.isSoundEffectsEnabled=false}
-    private fun queueLive(){val app=applicationContext;SijilRuntime.io.execute{runCatching{SijilRuntime.enableLive(app)}}}
-    override fun onResume(){super.onResume();mutePlatformClick();SijilRuntime.visible=true;queueLive()}
+    private fun queuePush(){val app=applicationContext;SijilRuntime.io.execute{runCatching{SijilPush.schedule(app)}}}
+    override fun onResume(){super.onResume();mutePlatformClick();SijilRuntime.visible=true;queuePush()}
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
-        if(requestCode==822)queueLive()
+        if(requestCode==822)queuePush()
     }
     override fun onPause(){SijilRuntime.visible=false;effects?.stopTouch();super.onPause()}
     override fun onWindowFocusChanged(hasFocus:Boolean){
@@ -138,15 +138,14 @@ open class SijilActivity : FlutterActivity() {
               "saveSession"->{val value=call.arguments as String;background(result){SijilRuntime.save(app,value);null}}
               "clearSession"->background(result){SijilRuntime.clear(app);null}
               "sound"->{effects?.play(call.arguments as String);result.success(null)}
-              "observeInbox"->{val value=call.arguments as String;background(result){SijilRuntime.observeInbox(app,org.json.JSONObject(value));null}}
-              "observe"->{val value=call.arguments as String;background(result){SijilRuntime.observe(app,org.json.JSONObject(value));null}}
-              "enableLiveSync"->{
-                if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+              "pushEnabled"->background(result){SijilPush.enabled(app)}
+              "pushToggle"->{
+                val enable=call.arguments==true
+                if(enable && android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
                   requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),822)
                   result.error("permission","اسمح بالإشعارات ثم اضغط مرة أخرى",null)
-                }else{background(result){SijilRuntime.setLive(app,true);null}}
+                }else{background(result){SijilPush.setEnabled(app,enable);null}}
               }
-              "stopLiveSync"->background(result){SijilRuntime.setLive(app,false);null}
               "notificationsPermission"->{
                 if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
                   requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),822)

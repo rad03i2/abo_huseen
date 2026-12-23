@@ -167,6 +167,29 @@ class _Login extends State<Login> {
 }
 
 List<Widget> account(BuildContext c, Session s) => [
+  if (!demo) ...[
+    panel([
+      section('إشعارات الهاتف', image: 'alarm_clock'),
+      sub('تنبيهات الحساب ورسائل المجموعة تصل من دون إبقاء التطبيق مفتوحاً. تبقى التفاصيل محفوظة في جرس الإشعارات.'),
+      tile('تفعيل الإشعارات على هذا الهاتف', () async {
+        try {
+          await runtime.invokeMethod<void>('pushToggle', true);
+          if (c.mounted) message(c, 'تم طلب ربط الهاتف. يحتاج التسجيل إلى الإنترنت.');
+        } catch (_) {
+          if (c.mounted) message(c, 'اسمح بالإشعارات في إعدادات الهاتف ثم حاول مجدداً.');
+        }
+      }),
+      link('إيقاف إشعارات هذا الهاتف', () async {
+        try {
+          await runtime.invokeMethod<void>('pushToggle', false);
+          if (c.mounted) message(c, 'توقفت تنبيهات الهاتف. يمكنك متابعة الإشعارات داخل التطبيق.');
+        } catch (_) {
+          if (c.mounted) message(c, 'تعذّر إيقاف الإشعارات. حاول مجدداً.');
+        }
+      }),
+    ]),
+    gap,
+  ],
   const InstalledVersion(),
   panel([
     tile(

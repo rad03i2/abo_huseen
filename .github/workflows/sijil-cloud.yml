@@ -34,6 +34,18 @@ jobs:
             echo "SIJIL_KEYSTORE=$RUNNER_TEMP/sijil.p12" >> "$GITHUB_ENV"
             echo "SIJIL_KEY_PASSWORD=$password" >> "$GITHUB_ENV"
           fi
+      - name: Configure Firebase messaging for both Android apps
+        env:
+          SIJIL_GOOGLE_SERVICES_JSON: ${{ secrets.SIJIL_GOOGLE_SERVICES_JSON }}
+        run: |
+          set -eu
+          test -n "$SIJIL_GOOGLE_SERVICES_JSON"
+          for role in manager worker; do
+            printf '%s' "$SIJIL_GOOGLE_SERVICES_JSON" | jq -e --arg pkg "iq.sijil.$role" '
+              if (.project_info.project_number and (.client | any(.client_info.android_client_info.package_name == $pkg)) and (has("private_key") | not))
+              then . else error("Missing Android client configuration") end
+            ' > "apps/$role/android/app/google-services.json"
+          done
       - name: Build manager and worker for the Sijil test project
         run: |
           set -eu
@@ -82,8 +94,8 @@ jobs:
           flutter-version: '3.38.5'
           channel: stable
       - run: |
-          npm ci --omit=dev
-          node --test tests/session-renew.test.mjs
+          npm ci --ignore-scripts
+          npm test
           flutter pub get --enforce-lockfile
           status=0
           for dir in packages/data apps/manager apps/worker; do

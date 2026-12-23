@@ -84,7 +84,6 @@ class Session extends ChangeNotifier {
     final result=await call({'action':action,'project':id,'args':args});
     if(epoch==generation&&!_disposed&&id==project['id']&&serial==_commSerial&&args['beforeMessage']==null&&args['beforeNotice']==null){
       communication=result;_tell();
-      unawaited(runtime.invokeMethod<void>('observeInbox',jsonEncode(result)).catchError((_){}));
     }
     return result;
   }

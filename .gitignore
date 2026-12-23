@@ -9,3 +9,6 @@ node_modules/
 **/.gradle/
 local.properties
 .DS_Store
+**/google-services.json
+**/*firebase-adminsdk*.json
+**/*service-account*.json

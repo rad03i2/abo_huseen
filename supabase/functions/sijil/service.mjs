@@ -121,6 +121,10 @@ export async function serve(store, q) {
     await store.save(u);
     return {};
   }
+  if (["pushRegister", "pushDisable", "pushNotice"].includes(op)) {
+    check(store.device && store.sessionId, "الإشعارات متاحة في النسخة السحابية");
+    return await store.device(u, store.sessionId(q.token), op, a);
+  }
   if (["comm","chatSend","commRead","chatRead"].includes(op)) {
     check(store.communication,"المحادثة متاحة في النسخة السحابية");
     return await store.communication(u,q);
