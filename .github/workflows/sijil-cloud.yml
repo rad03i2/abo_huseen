@@ -1,7 +1,7 @@
 name: Sijil Supabase Android
 on:
   push:
-    branches: [sijil-cloud-android, fix/android-startup-compatibility]
+    branches: [sijil-cloud-android]
   workflow_dispatch:
 permissions:
   contents: read
