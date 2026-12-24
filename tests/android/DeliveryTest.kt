@@ -10,10 +10,19 @@ private class Phone : NoticeDelivery(Any()) {
     override fun sessionFor(binding: String) = if (binding == "local") session else null
     override fun delivered() = recent
     override fun remember(keys: String) { recent = keys }
-    override fun show(id: Int): Boolean { events.add("alert $id"); return true }
+    var rotate: () -> String? = { "renewed" }
+    fun expired(): Nothing = throw Expired()
+    override fun renew(saved: String): String? {
+        events.add("renew")
+        return rotate()
+    }
+    override fun saveSession(value: String) { session = value }
+    override fun show(id: Int, details: Details?): Boolean {
+        events.add(if (details == null) "alert $id" else "alert $id ${details.title} ${details.body}")
+        return true
+    }
     override fun fetch(saved: String, binding: String, seq: Long): Details? {
-        check(saved == "first" && binding == "local" && seq == 5L)
-        check(events == listOf("alert 10005"))
+        check(saved == session && binding == "local" && seq == 5L)
         events.add("fetch")
         return lookup()
     }
@@ -24,39 +33,97 @@ private class Phone : NoticeDelivery(Any()) {
 
 fun main() {
     val data = mapOf("binding" to "local", "seq" to "5", "title" to "untrusted")
+    Phone().apply {
+        receive(emptyMap(), true)
+        receive(data + ("seq" to "-1"), true)
+        receive(data + ("binding" to "other"), true)
+        session = null
+        receive(data, true)
+        check(events.isEmpty())
+    }
+    val preview = listOf("fetch", "alert 10005 ماهر مرحباً")
+    Phone().apply {
+        lookup = { Details("ماهر", "مرحباً") }
+        receive(data + ("body" to "untrusted"), true)
+        receive(data, true)
+        check(events == preview && recent == "5")
+    }
+    Phone().apply {
+        lookup = { if (session == "first") expired() else Details("ماهر", "مرحباً") }
+        receive(data, true)
+        check(events == listOf("fetch", "renew") + preview)
+    }
+    Phone().apply {
+        lookup = { expired() }
+        rotate = { session = "second"; "renewed" }
+        receive(data, true)
+        check(session == "second" && events == listOf("fetch", "renew"))
+    }
+    Phone().apply {
+        lookup = { expired() }
+        rotate = { null }
+        receive(data, true)
+        check(events == listOf("fetch", "renew", "alert 10005"))
+    }
+    Phone().apply {
+        lookup = { expired() }
+        receive(data, true)
+        check(events == listOf("fetch", "renew", "fetch", "alert 10005"))
+    }
+    Phone().apply {
+        lookup = { error("offline") }
+        receive(data, true)
+        check(events == listOf("fetch", "alert 10005"))
+    }
+    Phone().apply {
+        lookup = { null }
+        receive(data, true)
+        check(events == listOf("fetch"))
+    }
+    for (next in listOf(null, "second")) Phone().apply {
+        lookup = { session = next; Details("private", "body") }
+        receive(data, true)
+        check(events == listOf("fetch") && recent.isEmpty())
+    }
+    Phone().apply {
+        lookup = { recent = "5"; Details("already shown", "body") }
+        receive(data, true)
+        check(events == listOf("fetch"))
+    }
+    // Other notifications retain their immediate generic alert and silent update.
     val first = listOf("alert 10005", "fetch")
     Phone().apply {
-        lookup = { receive(data); Details("trusted", "body") }
-        receive(data)
-        receive(data)
+        lookup = { receive(data, false); Details("trusted", "body") }
+        receive(data, false)
+        receive(data, false)
         check(events == first + "update 10005 trusted")
     }
     Phone().apply {
-        receive(emptyMap())
-        receive(data + ("seq" to "-1"))
-        receive(data + ("binding" to "other"))
+        receive(emptyMap(), false)
+        receive(data + ("seq" to "-1"), false)
+        receive(data + ("binding" to "other"), false)
         session = null
-        receive(data)
+        receive(data, false)
         check(events.isEmpty())
     }
     Phone().apply {
         lookup = { error("timeout") }
-        receive(data)
+        receive(data, false)
         check(events == first)
     }
     Phone().apply {
         lookup = { null }
-        receive(data)
+        receive(data, false)
         check(events == first + "cancel 10005")
     }
     for (next in listOf("second", null)) Phone().apply {
         lookup = { session = next; Details("private", "body") }
-        receive(data)
+        receive(data, false)
         check(events == first)
     }
     Phone().apply {
         lookup = { active = false; Details("dismissed", "body") }
-        receive(data)
+        receive(data, false)
         check(events == first)
     }
     val unseen = InboxNotice(5L, false, Details("new", "private"))
@@ -83,11 +150,11 @@ fun main() {
     check(sync(6L).through == 6L && updates.size == 1)
     Phone().apply {
         recent = delivery.recent
-        receive(data)
+        receive(data, false)
         check(events.isEmpty()) // late FCM after inbox sync
     }
     Phone().apply {
-        receive(data)
+        receive(data, false)
         sync(0L, recent)
         check(updates.size == 1) // inbox sync after FCM
     }

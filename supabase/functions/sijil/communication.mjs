@@ -27,7 +27,7 @@ export async function communicate(sql,u,q){
    if(row){
      const recipients=members.filter(x=>x.uid!==u.uid);
      for(const m of recipients) await sql`insert into sijil.inbox(org,project,recipient,kind,title,body,chat_seq)
-      values(${u.org},${p},${m.uid},'chat',${me.name+" • رسالة جديدة"},${message.slice(0,500)},${row.seq})`;
+      values(${u.org},${p},${m.uid},'chat',${me.name+" • رسالة جديدة"},${message},${row.seq})`;
      await invalidate(sql,members.map(x=>x.uid));
    }else{
      const [old]=await sql`select project,message from sijil.chat_messages where sender=${u.uid} and client_key=${key}`;

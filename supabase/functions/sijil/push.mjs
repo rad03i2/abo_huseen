@@ -46,42 +46,42 @@ export async function deviceAction(sql, user, sessionId, action, args) {
 }
 
 export function envelope(row) {
-  return {
-    message: {
-      token: row.token,
-      // Android can post this even when Flutter is suspended. Keep every
-      // private detail behind the authenticated inbox, including after logout.
-      notification: {
-        title: "إشعار جديد من سِجلّ",
-        body: "افتح التطبيق للاطلاع على التفاصيل",
-      },
-      android: {
-        priority: "HIGH",
-        ttl: "300s",
-        notification: {
-          channel_id: "sijil_updates_v3",
-          icon: "sijil_notification",
-          sound: "notification",
-          tag: "sijil-" + row.notice,
-          visibility: "PRIVATE",
-          notification_priority: "PRIORITY_HIGH",
-          default_vibrate_timings: true,
-        },
-        restricted_package_name: row.manager
-          ? "iq.sijil.manager"
-          : "iq.sijil.worker",
-      },
-      // In the foreground onMessageReceived still validates the binding.
-      data: { binding: row.binding, seq: String(row.notice) },
+  // A notification payload bypasses onMessageReceived in the background.
+  // Wake the native receiver for chat so it can authenticate before display.
+  const message = {
+    token: row.token,
+    android: {
+      priority: "HIGH",
+      ttl: "300s",
+      restricted_package_name: row.manager
+        ? "iq.sijil.manager"
+        : "iq.sijil.worker",
     },
+    data: { binding: row.binding, seq: String(row.notice) },
   };
+  if (row.kind !== "chat") {
+    message.notification = {
+      title: "إشعار جديد من سِجلّ",
+      body: "افتح التطبيق للاطلاع على التفاصيل",
+    };
+    message.android.notification = {
+      channel_id: "sijil_updates_v3",
+      icon: "sijil_notification",
+      sound: "notification",
+      tag: "sijil-" + row.notice,
+      visibility: "PRIVATE",
+      notification_priority: "PRIORITY_HIGH",
+      default_vibrate_timings: true,
+    };
+  }
+  return { message };
 }
 
 export async function dispatch(sql, send) {
   // No DB locks during external I/O. Expired leases permit another run after
   // edge worker shutdown. The Android receiver also deduplicates by notice.
   const jobs = await sql`with chosen as (
-    select j.notice,j.binding,d.token,m.worker is null as manager,
+    select j.notice,j.binding,d.token,i.kind,m.worker is null as manager,
       (i.read_at is null and i.created>now()-interval '24 hours'
        and i.recipient=d.recipient and not m.disabled and not (m.security_state ? 'activation')
        and exists(select from jsonb_array_elements(m.security_state->'sessions') s
@@ -98,7 +98,7 @@ export async function dispatch(sql, send) {
   )
   update sijil.push_jobs j set due=now()+interval '90 seconds',attempts=j.attempts+1
   from chosen c where j.binding=c.binding and j.notice=c.notice
-  returning j.notice,j.binding,j.attempts,c.token,c.manager,c.allowed`;
+  returning j.notice,j.binding,j.attempts,c.token,c.kind,c.manager,c.allowed`;
   const work = async (row) => {
     let result = "skip";
     if (row.allowed && row.attempts <= 8) {

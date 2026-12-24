@@ -72,6 +72,7 @@ internal object SijilPush {
         val base = session.getString("url")
         require(base.startsWith("https://"))
         val query = session.getJSONObject("auth").put("action", action).put("args", args)
+        if (action == "renew") query.put("refreshToken", session.getString("refreshToken"))
         val connection = URL("$base/functions/v1/sijil").openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"
@@ -97,7 +98,7 @@ internal object SijilPush {
             if (SijilRuntime.load(c) != saved || !enabled(c)) return false
             call(saved, "pushRegister", JSONObject().put("token", token))
         } else call(saved, "pushDisable", JSONObject())
-        // The app owns session renewal. A new save will schedule registration.
+        // A new session save will schedule registration.
         if (response.has("error")) return response.optString("error").startsWith("انتهت الجلسة")
         synchronized(SijilRuntime) {
             if (SijilRuntime.load(c) != saved || active != enabled(c)) return false
@@ -144,7 +145,7 @@ internal object SijilPush {
         }
     }
 
-    fun receive(c: Context, data: Map<String, String>) {
+    fun receive(c: Context, data: Map<String, String>, previewFirst: Boolean) {
         val p = prefs(c)
         val manager = c.getSystemService(NotificationManager::class.java) ?: return
         object : NoticeDelivery(SijilRuntime) {
@@ -156,12 +157,27 @@ internal object SijilPush {
             override fun remember(keys: String) {
                 p.edit().putString("delivered", keys).apply()
             }
-            override fun show(id: Int) = SijilRuntime.notify(
-                c, "إشعار جديد من سِجلّ", "افتح التطبيق للاطلاع على التفاصيل", id
+            override fun show(id: Int, details: Details?) = SijilRuntime.notify(
+                c, details?.title ?: "إشعار جديد من سِجلّ",
+                details?.body ?: "افتح التطبيق للاطلاع على التفاصيل", id
             )
+            override fun renew(saved: String): String? {
+                // Flutter handles its own renewal while active and reloads a
+                // rotated refresh token from the vault before renewing.
+                val session = JSONObject(saved)
+                if (SijilRuntime.visible || session.isNull("refreshToken")) return null
+                val response = call(saved, "renew", JSONObject(), true)
+                val auth = session.getJSONObject("auth")
+                if (response.optString("username") != auth.getString("username")) return null
+                auth.put("token", response.getString("token"))
+                session.put("refreshToken", response.getString("refreshToken"))
+                return session.toString()
+            }
+            override fun saveSession(value: String) = SijilRuntime.save(c, value)
             override fun fetch(saved: String, binding: String, seq: Long): Details? {
                 val args = JSONObject().put("binding", binding).put("seq", seq)
                 val response = call(saved, "pushNotice", args, true)
+                if (response.optString("error").startsWith("انتهت الجلسة")) throw Expired()
                 check(!response.has("error") && response.has("notice"))
                 if (response.isNull("notice")) return null
                 val notice = response.getJSONObject("notice")
@@ -172,7 +188,7 @@ internal object SijilPush {
                 SijilRuntime.notify(c, details.title, details.body, id, update = true)
             }
             override fun cancel(id: Int) = manager.cancel(id)
-        }.receive(data)
+        }.receive(data, previewFirst)
     }
 }
 
@@ -181,7 +197,9 @@ class SijilMessaging : FirebaseMessagingService() {
         runCatching { SijilPush.schedule(applicationContext, true) }
     }
     override fun onMessageReceived(message: RemoteMessage) {
-        runCatching { SijilPush.receive(applicationContext, message.data) }
+        runCatching {
+            SijilPush.receive(applicationContext, message.data, previewFirst = message.notification == null)
+        }
     }
 }
 

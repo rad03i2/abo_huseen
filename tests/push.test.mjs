@@ -8,13 +8,15 @@ import {
   dispatch,
   envelope,
 } from "../supabase/functions/sijil/push.mjs";
+import { communicate } from "../supabase/functions/sijil/communication.mjs";
 import { makeSender } from "../supabase/functions/sijil/fcm.mjs";
 import { serve } from "../supabase/functions/sijil/service.mjs";
 
-test("both Android apps get an OS-displayable alert without ledger or chat details", async () => {
+test("non-chat alerts keep private system notifications for both apps", async () => {
   for (const manager of [true, false]) {
     const row = {
       manager,
+      kind: "payment",
       binding: id(),
       notice: 17,
       token: id(),
@@ -91,21 +93,22 @@ test("device actions require an authenticated unexpired session", async () => {
   assert.deepEqual(calls, [[user.uid, session]]);
 });
 
-test("transactional delivery, no cross-account details, rotated token, retry, revocation", async () => {
+test("two-way chat previews, transactional delivery, account isolation, rotation, retry and revocation", async () => {
   const db = new PGlite();
   const sql = async (parts, ...params) =>
     (
       await db.query(
         parts.map((p, i) => (i ? "$" + i + p : p)).join(""),
-        params,
+        params.map((p) => (Array.isArray(p) ? "{" + p.join(",") + "}" : p)),
       )
     ).rows;
   try {
     await db.exec(
-      "create role anon;create role authenticated;create schema auth;create table auth.users(id uuid primary key);",
+      "create role anon;create role authenticated;create schema auth;create table auth.users(id uuid primary key); create function auth.uid() returns uuid language sql as $$select null::uuid$$; create function auth.jwt() returns jsonb language sql as $$select null::jsonb$$;",
     );
     for (const name of [
       "20261201000000_sijil",
+      "20261201000001_changes",
       "20261220000003_communication",
       "20261223172927_fcm_outbox",
     ])
@@ -120,8 +123,8 @@ test("transactional delivery, no cross-account details, rotated token, retry, re
       sa = id(),
       sb = id();
     await sql`insert into sijil.organizations values(${org},'test')`;
-    await sql`insert into sijil.projects values(${org},${project},'{}')`;
-    await sql`insert into sijil.workers values(${org},${worker},'{}')`;
+    await sql`insert into sijil.projects values(${org},${project},'{"owner":"المدير"}')`;
+    await sql`insert into sijil.workers values(${org},${worker},'{"name":"ماهر"}')`;
     await sql`insert into sijil.assignments values(${org},${project},${worker})`;
     for (const [u, s] of [
       [alice, sa],
@@ -144,7 +147,48 @@ test("transactional delivery, no cross-account details, rotated token, retry, re
       Number((await sql`select count(*) as n from sijil.push_jobs`)[0].n);
     const due = () => sql`update sijil.push_jobs set due=now()`;
     const { binding } = await register(alice, sa, id());
-    await register(bob, sb, id());
+    const managerDevice = await register(bob, sb, id());
+    for (const [from, to, session, device, sender, pkg] of [
+      [bob, alice, sa, binding, "المدير", "worker"],
+      [alice, bob, sb, managerDevice.binding, "ماهر", "manager"],
+    ]) {
+      const message = "موعد العمل غداً " + "س".repeat(510) + "📌";
+      await communicate(sql, from, {
+        project,
+        action: "chatSend",
+        args: { key: id(), message },
+      });
+      const sent = [];
+      await dispatch(sql, async ({ message }) => {
+        sent.push(message);
+        return "sent";
+      });
+      assert.equal(sent.length, 1);
+      const [push] = sent;
+      assert.equal(push.notification, undefined);
+      assert.equal(push.android.notification, undefined);
+      assert.equal(push.android.priority, "HIGH");
+      assert.equal(push.android.restricted_package_name, "iq.sijil." + pkg);
+      assert.match(push.data.seq, /^[1-9]\d*$/);
+      assert.deepEqual(push.data, { binding: device, seq: push.data.seq });
+      assert(!JSON.stringify(push).includes(sender));
+      assert(!JSON.stringify(push).includes("موعد العمل"));
+      const args = { binding: device, seq: Number(push.data.seq) };
+      const preview = await deviceAction(sql, to, session, "pushNotice", args);
+      assert.deepEqual(preview.notice, {
+        title: sender + " • رسالة جديدة",
+        body: message,
+      });
+      assert.equal(
+        (await deviceAction(sql, from, session, "pushNotice", args)).notice,
+        null,
+      );
+      await sql`update sijil.inbox set read_at=now() where seq=${args.seq}`;
+      assert.equal(
+        (await deviceAction(sql, to, session, "pushNotice", args)).notice,
+        null,
+      );
+    }
     await db.exec("begin");
     await add(alice);
     await db.exec("rollback");

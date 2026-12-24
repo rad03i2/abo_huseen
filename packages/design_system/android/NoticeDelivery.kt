@@ -31,7 +31,7 @@ internal fun observeNotices(
     val recent = history(delivered).toMutableList()
     for (item in notices.sortedBy { it.seq }) {
         if (item.read || item.seq <= previous || item.seq in recent) continue
-        // FCM posts directly to the system tray in the background. Do not
+        // Non-chat FCM posts directly to the system tray in the background. Do not
         // ring again after a notification was opened or dismissed.
         if ("sijil-" + item.seq in trayTags) recent.add(item.seq)
         else if (!resuming && post(notificationId(item.seq), item.details)) recent.add(item.seq)
@@ -40,28 +40,67 @@ internal fun observeNotices(
 }
 
 // Keep the account checks and notification operations atomic with logout.
-// Only the bounded, authenticated network request runs outside the lock.
+// Authenticated network requests run outside the lock.
 internal abstract class NoticeDelivery(private val lock: Any) {
     protected abstract fun sessionFor(binding: String): String?
     protected abstract fun delivered(): String
     protected abstract fun remember(keys: String)
-    protected abstract fun show(id: Int): Boolean
+    protected abstract fun show(id: Int, details: Details?): Boolean
+    protected abstract fun renew(saved: String): String?
+    protected abstract fun saveSession(value: String)
+    protected class Expired : Exception()
     protected abstract fun fetch(saved: String, binding: String, seq: Long): Details?
     protected abstract fun isActive(id: Int): Boolean
     protected abstract fun replace(id: Int, details: Details)
     protected abstract fun cancel(id: Int)
 
-    fun receive(data: Map<String, String>) {
+    // The first visible chat card must already contain the authenticated text.
+    // Realtime can win the race while we fetch. Never replace a dismissed card.
+    private fun preview(binding: String, seq: Long, initial: String) {
+        var saved = initial
+        val details = try {
+            try {
+                fetch(saved, binding, seq)
+            } catch (_: Expired) {
+                // A remembered session may outlive its short-lived access token.
+                synchronized(lock) {
+                    if (sessionFor(binding) != saved || seq in history(delivered())) return
+                }
+                val next = renew(saved) ?: throw Expired()
+                synchronized(lock) {
+                    if (sessionFor(binding) != saved) return
+                    saveSession(next)
+                    saved = next
+                }
+                fetch(saved, binding, seq)
+            } ?: return // Read, inaccessible or no longer addressed to this device.
+        } catch (_: Exception) {
+            null // No authenticated text available. Only a generic alert is safe.
+        }
+        synchronized(lock) {
+            if (sessionFor(binding) != saved) return
+            val recent = history(delivered())
+            if (seq !in recent && show(notificationId(seq), details)) {
+                remember((recent + seq).encodeHistory())
+            }
+        }
+    }
+
+    fun receive(data: Map<String, String>, previewFirst: Boolean) {
         val binding = data["binding"] ?: return
         val seq = data["seq"]?.toLongOrNull()?.takeIf { it > 0 } ?: return
         val id = notificationId(seq)
         val saved = synchronized(lock) {
             val session = sessionFor(binding) ?: return
             val recent = history(delivered())
-            if (seq in recent || !show(id)) return
-            remember((recent + seq).encodeHistory())
+            if (seq in recent) return
+            if (!previewFirst) {
+                if (!show(id, null)) return
+                remember((recent + seq).encodeHistory())
+            }
             session
         }
+        if (previewFirst) return preview(binding, seq, saved)
         // Offline: keep the generic alert. Explicitly absent: already read or revoked.
         val details = runCatching { fetch(saved, binding, seq) }.getOrElse { return }
         synchronized(lock) {
