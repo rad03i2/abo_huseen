@@ -1,7 +1,7 @@
 name: Sijil Supabase Android
 on:
   push:
-    branches: [sijil-cloud-android]
+    branches: [sijil-cloud-android, fix/android-startup-compatibility]
   workflow_dispatch:
 permissions:
   contents: read
@@ -66,7 +66,7 @@ jobs:
           for role in manager worker; do
             (
               cd "apps/$role"
-              flutter build apk --release --no-pub --target-platform android-arm64 \
+              flutter build apk --release --no-pub --target-platform android-arm,android-arm64,android-x64 \
                 --dart-define=APP_MODE=SUPABASE \
                 --dart-define=SUPABASE_URL=https://btoljimrgvjwnynahrzk.supabase.co \
                 --dart-define=SUPABASE_PUBLISHABLE_KEY=sb_publishable_dzVpUVBacXNFjqDn6Tj88w_WBlkmEVB \
@@ -74,10 +74,20 @@ jobs:
               cp build/app/outputs/flutter-apk/app-release.apk "../../dist/sijil-$role.apk"
             )
           done
+          python3 tools/check_android_apk.py dist/*.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          for apk in dist/*.apk; do
+            "$tools/zipalign" -c -P 16 4 "$apk"
+            "$tools/apksigner" verify "$apk"
+            if [[ -n "${SIJIL_KEYSTORE:-}" ]]; then
+              "$tools/apksigner" verify --print-certs "$apk" |
+                grep -F 'certificate SHA-256 digest: 8b309fe6e312d1e5df1589ea567a3837fc2a956fd806f84fe3f184f11221483d'
+            fi
+          done
           sha256sum dist/*.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: sijil-cloud-arm64
+          name: sijil-cloud-universal
           path: dist/*.apk
           compression-level: 0
           if-no-files-found: error
@@ -113,9 +123,28 @@ jobs:
           done
           exit "$status"
 
+  startup:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [28, 35]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: sijil-cloud-universal
+          path: dist
+      - name: Check login after cold start, resume and process restart
+        run: bash tools/android_startup.sh ${{ matrix.api }}
+
   release:
     if: github.ref == 'refs/heads/sijil-cloud-android'
-    needs: [android, tests]
+    needs: [android, tests, startup]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -125,7 +154,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: sijil-cloud-arm64
+          name: sijil-cloud-universal
           path: dist
       - name: Publish signed Android release
         env:
@@ -143,4 +172,4 @@ jobs:
             echo "Release already exists. Increment both application versions for a new release."
             exit 0
           fi
-          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk --target "$GITHUB_SHA" --title "Sijil $version" --notes "إشعارات Firebase للمدير والعامل مع إيقاف خدمة المتابعة المستمرة. افتح التطبيق مرة بعد التحديث واسمح بالإشعارات، وستبقى التفاصيل في جرس الإشعارات." --latest
+          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk --target "$GITHUB_SHA" --title "Sijil $version" --notes "إصلاح توافق التشغيل للمدير والعامل. يشمل كل ملف ARM بنوعيه 32 و64 بت وx86_64. ثبّت التحديث فوق النسخة الحالية دون حذف بياناتها." --latest

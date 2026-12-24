@@ -1,5 +1,5 @@
 name: worker
-version: 1.4.2+9
+version: 1.4.3+10
 publish_to: none
 resolution: workspace
 environment:
