@@ -43,21 +43,20 @@ adb shell getprop ro.product.cpu.abilist
 
 for role in manager worker; do
   package="iq.sijil.$role"
-  # Exercise the actual transition from the affected APK on one emulator.
+  # Check an in-place update from the signed production APK on Android 9.
   # Subsequent releases and the second emulator use fresh installs.
-  if [[ "$api" == 28 ]] && grep -qx 'version: 1.4.3+10' "apps/$role/pubspec.yaml"; then
+  if [[ "$api" == 28 ]] && grep -qx 'version: 1.4.4+11' "apps/$role/pubspec.yaml"; then
     old="$RUNNER_TEMP/previous-$role.apk"
-    digest=30e5abca1edbf7017eeb9715d1d03677412d88eb97e8f7f8fc7f78c3df67bcb9
+    digest=8e203136b817c350eb560eb5f0f87dfac484304e90dc02cb4e82dbca929c4db8
     if [[ "$role" == manager ]]; then
-      digest=a1e86e830c947d65f3393ab4e69223cac80a601ddae652001c015557fa84a95f
+      digest=36bdd2c52431a9449aa407beddc3d67129d4152eefbea6ec21e99b9c8902fa7c
     fi
-    curl -fsSL --retry 3 "https://github.com/rad03i2/abo_huseen/releases/download/v1.4.2-build9/sijil-$role.apk" -o "$old"
+    curl -fsSL --retry 3 "https://github.com/rad03i2/abo_huseen/releases/download/v1.4.3-build10/sijil-$role.apk" -o "$old"
     echo "$digest  $old" | sha256sum -c -
     adb install "$old"
-    adb logcat -b crash -c
-    timeout 25 adb shell am start -W -n "$package/.MainActivity" || true
+    adb shell am start -W -n "$package/.MainActivity"
     sleep 4
-    adb logcat -b crash -d | grep -E 'UnsatisfiedLinkError|libflutter.so|libapp.so|MissingLibraryException' | head -8 || true
+    adb shell pidof "$package"
     adb shell am force-stop "$package"
   fi
   adb install -r "dist/sijil-$role.apk"
