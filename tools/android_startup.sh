@@ -76,10 +76,29 @@ for role in manager worker; do
       fi
     done
     if [[ "$ready" != true ]]; then
+      adb shell dumpsys window | grep mCurrentFocus || true
       echo "Login screen missing on Android API $api: $role $launch" >&2
       exit 1
     fi
     echo "Android API $api: $role $launch reached login"
-    adb shell input keyevent 3
+    if [[ "$launch" == cold ]]; then
+      # HOME is asynchronous. Starting immediately can target the still-active
+      # app and then strand the test on the launcher during the transition.
+      adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME
+      background=false
+      for attempt in {1..10}; do
+        sleep 1
+        focus="$(adb shell dumpsys window | grep 'mCurrentFocus=' || true)"
+        if [[ "$focus" == *Window* && "$focus" == */* && "$focus" != *"$package"* ]]; then
+          background=true
+          break
+        fi
+      done
+      if [[ "$background" != true ]]; then
+        echo "App did not leave foreground: $role" >&2
+        exit 1
+      fi
+      adb shell pidof "$package" >/dev/null
+    fi
   done
 done
