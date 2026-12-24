@@ -2,6 +2,8 @@ package iq.sijil.common
 
 import android.app.Instrumentation
 import android.content.ContextWrapper
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.os.Bundle
 import java.io.File
 
@@ -14,6 +16,7 @@ class CheckUpgrade : Instrumentation() {
         start()
     }
 
+    @Suppress("DEPRECATION")
     override fun onStart() {
         val result = Bundle()
         try {
@@ -32,6 +35,18 @@ class CheckUpgrade : Instrumentation() {
                 part.outputStream().use { input.copyTo(it) }
             }
             check(part.matchesApk(bytes, sha))
+            val pm = targetContext.packageManager
+            val flags = PackageManager.GET_SIGNING_CERTIFICATES
+            val oldRead = pm.getPackageArchiveInfo(part.path, flags)
+            result.putString("modernFlagAlone", if (oldRead?.signingInfo == null) "missing" else "present")
+            val installed = pm.getPackageInfo(pkg, flags)
+            val other = pm.getPackageInfo(targetContext.packageName, flags)
+            check(!other.signingInfo?.apkContentsSigners.isNullOrEmpty())
+            for (invalid in listOf(PackageInfo(), other)) {
+                check((runCatching { SijilUpdater.requireSameSigners(invalid, installed) }
+                    .exceptionOrNull() as? UpdateError)?.reason == "signature")
+            }
+            result.putString("invalidSigners", "rejected")
             val link = "https://github.com/rad03i2/abo_huseen/releases/download/$version/$name"
             repeat(2) {
                 SijilUpdater.download(testContext, link, "sha256:$sha", target, bytes, 0) { _,_,_ -> }

@@ -16,17 +16,25 @@ internal object SijilUpdater {
         if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners?.toSet()
         else info.signatures?.toSet()
 
+    internal fun requireSameSigners(apk: PackageInfo, current: PackageInfo) {
+        val next = signers(apk)
+        if (next.isNullOrEmpty() || next != signers(current)) throw UpdateError("signature")
+    }
+
     @Suppress("DEPRECATION")
     fun verify(c: Context, file: File, target: Long) {
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES
                     else PackageManager.GET_SIGNATURES
         val pm = c.packageManager
-        val apk = pm.getPackageArchiveInfo(file.path, flags) ?: throw UpdateError("archive")
+        // Android 9 and some later builds only collect archive certificates
+        // when GET_SIGNATURES is set (Android issue 159537841). Request both,
+        // but still compare the actual current signers on every API >= 28.
+        val apk = pm.getPackageArchiveInfo(file.path, flags or PackageManager.GET_SIGNATURES)
+            ?: throw UpdateError("archive")
         val current = pm.getPackageInfo(c.packageName, flags)
         if (apk.packageName != current.packageName) throw UpdateError("package")
         if (code(apk) != target || target <= code(current)) throw UpdateError("version")
-        val next = signers(apk)
-        if (next.isNullOrEmpty() || next != signers(current)) throw UpdateError("signature")
+        requireSameSigners(apk, current)
     }
 
     @Synchronized
