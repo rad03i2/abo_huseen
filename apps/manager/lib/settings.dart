@@ -225,6 +225,7 @@ void requests(BuildContext c, Session s) => page(
 );
 List<Widget> more(BuildContext c, Session s) => [
   title('المزيد'),
+  moreProfile(s),
   section('الموقع والاتفاق', image: 'building_construction'),
   panel([
     tile('كل أعمال الموقع', () => jobs(c, s)),

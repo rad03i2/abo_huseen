@@ -41,24 +41,41 @@ timeout 180 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\
 adb shell input keyevent 82
 adb shell getprop ro.product.cpu.abilist
 
+# Inspect each signed upgrade with Android's PackageManager before adb install.
+version="$(awk '/^version: / {print $2}' apps/manager/pubspec.yaml)"
+tag="v${version/+/-build}"
+grep -Fx "version: $version" apps/worker/pubspec.yaml
+bash tools/build_update_check.sh dist "$RUNNER_TEMP/check.apk"
+adb install "$RUNNER_TEMP/check.apk"
+
 for role in manager worker; do
   package="iq.sijil.$role"
-  # Check an in-place update from the signed production APK on Android 9.
-  # Subsequent releases and the second emulator use fresh installs.
-  if [[ "$api" == 28 ]] && grep -qx 'version: 1.4.4+11' "apps/$role/pubspec.yaml"; then
-    old="$RUNNER_TEMP/previous-$role.apk"
+  old="$RUNNER_TEMP/previous-$role.apk"
+  if [[ "$api" == 28 ]]; then
+    previous=v1.4.3-build10
     digest=8e203136b817c350eb560eb5f0f87dfac484304e90dc02cb4e82dbca929c4db8
     if [[ "$role" == manager ]]; then
       digest=36bdd2c52431a9449aa407beddc3d67129d4152eefbea6ec21e99b9c8902fa7c
     fi
-    curl -fsSL --retry 3 "https://github.com/rad03i2/abo_huseen/releases/download/v1.4.3-build10/sijil-$role.apk" -o "$old"
-    echo "$digest  $old" | sha256sum -c -
-    adb install "$old"
-    adb shell am start -W -n "$package/.MainActivity"
-    sleep 4
-    adb shell pidof "$package"
-    adb shell am force-stop "$package"
+  else
+    previous=v1.4.4-build11
+    digest=2ea4ae7b393bb265949e26ac17a1ab4f92c924f284951c66dcd6eeab3c3c2378
+    if [[ "$role" == manager ]]; then
+      digest=5aef84f7d2c9b1eef29e65d7291e50b56c7d02c79e5182f491725ee244e25955
+    fi
   fi
+  curl -fsSL --retry 3 --max-time 105 "https://github.com/rad03i2/abo_huseen/releases/download/$previous/sijil-$role.apk" -o "$old"
+  echo "$digest  $old" | sha256sum -c -
+  adb install "$old"
+  adb shell am start -W -n "$package/.MainActivity"
+  sleep 4
+  adb shell pidof "$package"
+  adb shell am force-stop "$package"
+  file="dist/sijil-$role.apk"
+  timeout 90 adb shell am instrument -w -r -e role "$role" -e version "$tag" \
+    -e sha "$(sha256sum "$file" | cut -d' ' -f1)" -e bytes "$(stat -c %s "$file")" \
+    iq.sijil.updatecheck/iq.sijil.common.CheckUpgrade | tee "$RUNNER_TEMP/verify-$role.txt"
+  grep -F "check=verified-$role" "$RUNNER_TEMP/verify-$role.txt"
   adb install -r "dist/sijil-$role.apk"
   title='دخول العامل'
   if [[ "$role" == manager ]]; then title='دخول المدير'; fi

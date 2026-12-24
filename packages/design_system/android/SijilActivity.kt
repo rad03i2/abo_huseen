@@ -40,7 +40,9 @@ class StatementProvider : ContentProvider() {
 
 open class SijilActivity : FlutterActivity() {
     private var effects:SijilEffects?=null
-    private data class Update(val url:String,val sha:String,val target:Long,val bytes:Long,val result:MethodChannel.Result)
+    private data class Update(val url:String,val sha:String,val target:Long,val bytes:Long,val asset:Long,val result:MethodChannel.Result) {
+        @Volatile var cancelled = false
+    }
     private var progressChannel:MethodChannel?=null
     private fun installedCode():Long{
         @Suppress("DEPRECATION") val info=packageManager.getPackageInfo(packageName,0)
@@ -70,7 +72,7 @@ open class SijilActivity : FlutterActivity() {
         mutePlatformClick()
         if(!hasFocus)effects?.stopTouch()
     }
-    override fun onDestroy(){effects?.release();effects=null;progressChannel=null;super.onDestroy()}
+    override fun onDestroy(){update?.cancelled=true;update=null;effects?.release();effects=null;progressChannel=null;super.onDestroy()}
 
     private fun background(result:MethodChannel.Result,work:()->Any?){
         SijilRuntime.io.execute{
@@ -90,7 +92,10 @@ open class SijilActivity : FlutterActivity() {
         if(requestCode==824){
             val actual=installedCode()
             if(actual>=request.target)finishUpdate(request)
-            else finishUpdate(request,"install","لم يكتمل تثبيت الإصدار الجديد. النسخة الحالية ما زالت مثبتة.")
+            else {
+                getSharedPreferences("sijil_update", Context.MODE_PRIVATE).edit().remove("pending").apply()
+                finishUpdate(request,"install","لم يكتمل التثبيت. بقيت نسختك الحالية محفوظة.")
+            }
             return
         }
         if(requestCode!=823)return
@@ -98,27 +103,57 @@ open class SijilActivity : FlutterActivity() {
             beginDownload(request)
         }else finishUpdate(request,"permission","لم يُمنح إذن تثبيت التحديث. يمكنك المحاولة مرة أخرى.")
     }
-    private fun beginDownload(request:Update){
-        val app=applicationContext
-        Thread{
-            try{
-                SijilUpdater.download(app,request.url,request.sha,request.target,request.bytes,::progress)
-                getSharedPreferences("sijil_update",Context.MODE_PRIVATE).edit().putLong("pending",request.target).commit()
-                runOnUiThread{
-                    if(isFinishing||isDestroyed||!SijilRuntime.visible){
-                        finishUpdate(request,"install","ارجع إلى سجل واضغط تحديث التطبيق لتثبيته")
-                    }else try{
-                        val uri=Uri.parse("content://$packageName.updates/update.apk")
-                        require(request.target>installedCode())
-                        progress("install",request.bytes,request.bytes)
-                        @Suppress("DEPRECATION") val intent=Intent(Intent.ACTION_INSTALL_PACKAGE).setData(uri)
-                            .putExtra(Intent.EXTRA_RETURN_RESULT,true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        startActivityForResult(intent,824)
-                    }catch(_:Exception){finishUpdate(request,"install","تعذر فتح مثبت Android")}
+    private fun beginDownload(request: Update) {
+        val app = applicationContext
+        Thread {
+            try {
+                SijilUpdater.download(app, request.url, request.sha, request.target,
+                    request.bytes, request.asset) { phase, done, total ->
+                    if (request.cancelled) throw UpdateError("cancelled")
+                    progress(phase, done, total)
                 }
-            }catch(_:Exception){runOnUiThread{finishUpdate(request,"verify","تعذر تنزيل التحديث أو التحقق من توقيعه، حاول مجدداً")}}
+                runOnUiThread {
+                    if (update !== request || request.cancelled) return@runOnUiThread
+                    if (isFinishing || isDestroyed || !SijilRuntime.visible) {
+                        finishUpdate(request, "saved", "التحديث جاهز. اضغط تثبيت للمتابعة.")
+                    } else launchInstaller(request)
+                }
+            } catch (e: Exception) {
+                val code = when (e) {
+                    is UpdateError -> e.reason
+                    is javax.net.ssl.SSLException -> "tls"
+                    is FileNotFoundException -> "storage"
+                    is IOException -> "network"
+                    else -> "archive"
+                }
+                runOnUiThread { finishUpdate(request, code, null) }
+            }
         }.start()
     }
+
+    @Suppress("DEPRECATION")
+    private fun launchInstaller(request: Update) {
+        if (installedCode() >= request.target) return finishUpdate(request)
+        val uri = Uri.parse("content://$packageName.updates/update.apk")
+        try {
+            progress("install", request.bytes, request.bytes)
+            val intent = Intent(Intent.ACTION_INSTALL_PACKAGE, uri)
+                .putExtra(Intent.EXTRA_RETURN_RESULT, true)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            try {
+                startActivityForResult(intent, 824)
+            } catch (_: ActivityNotFoundException) {
+                startActivityForResult(Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), 824)
+            }
+            getSharedPreferences("sijil_update", Context.MODE_PRIVATE).edit()
+                .putLong("pending", request.target).apply()
+        } catch (_: Exception) {
+            finishUpdate(request, "installer", "تعذر فتح مثبّت التطبيقات")
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun requestUpdate(request:Update){
         if(update!=null){request.result.error("busy","التحديث جارٍ بالفعل",null);return}
@@ -127,7 +162,7 @@ open class SijilActivity : FlutterActivity() {
             if(android.os.Build.VERSION.SDK_INT>=26&&!packageManager.canRequestPackageInstalls()){
                 startActivityForResult(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:$packageName")),823)
             }else beginDownload(request)
-        }catch(_:Exception){finishUpdate(request,"install","تعذر فتح إعدادات تثبيت التحديث")}
+        }catch(_:Exception){finishUpdate(request,"permission","تعذر فتح إعدادات تثبيت التحديث")}
     }
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
@@ -183,7 +218,18 @@ open class SijilActivity : FlutterActivity() {
                  else if(target>actual)result.success("التحديث السابق لم يكتمل • الإصدار المثبت: "+actual)
                  else result.success(null)
               }
-              "installUpdate"->requestUpdate(Update(call.argument<String>("url")!!,call.argument<String>("sha")!!,(call.argument<Number>("target")!!).toLong(),(call.argument<Number>("bytes")!!).toLong(),result))
+              "openUpdate"->{
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(browserUpdate(packageName)))
+                        .addCategory(Intent.CATEGORY_BROWSABLE))
+                    result.success(null)
+                } catch (_: ActivityNotFoundException) { result.error("browser", null, null) }
+              }
+              "cancelUpdate"->{
+                update?.let { it.cancelled=true;finishUpdate(it,"cancelled",null) }
+                result.success(null)
+              }
+              "installUpdate"->requestUpdate(Update(call.argument<String>("url")!!,call.argument<String>("sha")!!,(call.argument<Number>("target")!!).toLong(),(call.argument<Number>("bytes")!!).toLong(),call.argument<Number>("asset")?.toLong() ?: 0L,result))
               else->result.notImplemented()
             }
           }catch(_:Exception){result.error("runtime","تعذر إكمال العملية على هذا الجهاز",null)}

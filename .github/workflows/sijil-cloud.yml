@@ -1,7 +1,7 @@
 name: Sijil Supabase Android
 on:
   push:
-    branches: [sijil-cloud-android, fix/android-chat-previews]
+    branches: [sijil-cloud-android, fix/reliable-android-updates]
     paths-ignore: ["**/*.md"]
   workflow_dispatch:
 permissions:
@@ -122,6 +122,7 @@ jobs:
           for dir in packages/data apps/manager apps/worker; do
             (cd "$dir" && flutter test --no-pub -r expanded) || status=1
           done
+          (cd apps/manager && flutter test --no-pub -r expanded --dart-define=APP_MODE=SUPABASE test/notification_test.dart test/updates_test.dart) || status=1
           exit "$status"
 
   startup:
@@ -140,7 +141,21 @@ jobs:
         with:
           name: sijil-cloud-universal
           path: dist
-      - name: Check login after cold start, resume and process restart
+      - name: Prepare Kotlin compiler for isolated upgrade tests
+        run: |
+          set -eu
+          curl -fsSL --retry 3 https://registry.npmjs.org/kotlin-compiler/-/kotlin-compiler-2.2.20.tgz -o "$RUNNER_TEMP/kotlin.tgz"
+          test "$(openssl dgst -sha512 -binary "$RUNNER_TEMP/kotlin.tgz" | openssl base64 -A)" = "w8+BUr8ZsUnIwpFLGwVd+rMt58N6M6/8cJQ0FlVBeuR25Mjer8BNuuSKtk/vweN9rM0UtKHAyH9t4Nnl3hWmpg=="
+          mkdir "$RUNNER_TEMP/kotlinc"
+          tar xzf "$RUNNER_TEMP/kotlin.tgz" -C "$RUNNER_TEMP/kotlinc" --strip-components=1
+          chmod +x "$RUNNER_TEMP/kotlinc/bin/kotlinc"
+          echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"
+      - name: Check interruptions, redirects and integrity
+        if: matrix.api == 28
+        run: |
+          kotlinc packages/design_system/android/UpdateTransfer.kt tests/android/UpdateTest.kt -include-runtime -d "$RUNNER_TEMP/transfer.jar"
+          java -jar "$RUNNER_TEMP/transfer.jar"
+      - name: Check signed upgrades and login after cold start, resume and process restart
         run: bash tools/android_startup.sh ${{ matrix.api }}
 
   release:
@@ -173,4 +188,6 @@ jobs:
             echo "Release already exists. Increment both application versions for a new release."
             exit 0
           fi
-          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk --target "$GITHUB_SHA" --title "Sijil $version" --notes "يعرض إشعار المحادثة اسم المرسل ونص الرسالة للمدير والعامل بعد التحقق من الجلسة. وسّع الإشعار لقراءة المزيد. إذا تعذّر الاتصال أو التحقق يظهر تنبيه عام. ثبّت التحديث فوق النسخة الحالية دون حذف بياناتها." --latest
+          grep -Fx "version: $version" apps/worker/pubspec.yaml
+          python3 tools/update_manifest.py "$tag" dist > dist/sijil-update.json
+          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk dist/sijil-update.json --target "$GITHUB_SHA" --title "Sijil $version" --notes "تحسين تحديث التطبيق واستئناف التنزيل والتحقق من الملف، مع تصميم جديد لصفحة المزيد ومؤشر التنزيل. ثبّت ملف تطبيقك فوق النسخة الحالية دون حذفها." --latest

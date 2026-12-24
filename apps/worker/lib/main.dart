@@ -175,7 +175,7 @@ class _WorkerHome extends State<WorkerHome> {
       ],
       _ => [
         title('المزيد'),
-        panel([workerIdentity(w), small, sub(s.project['name'])]),
+        moreProfile(s, worker: w),
         section('طلباتي', image: 'clipboard'),
         if (rows(s.data['requests']).where((r) => r['type'] != 'leave').isEmpty)
           sub('لا توجد طلبات'),

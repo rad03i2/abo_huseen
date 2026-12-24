@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="iq.sijil.updatecheck">
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="36" />
+    <queries>
+        <package android:name="iq.sijil.manager"/>
+        <package android:name="iq.sijil.worker"/>
+    </queries>
+    <application android:allowBackup="false" android:label="Update check" />
+    <instrumentation android:name="iq.sijil.common.CheckUpgrade" android:targetPackage="iq.sijil.updatecheck"/>
+</manifest>

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -771,7 +772,47 @@ Widget header(BuildContext c, Session s, String name) => Column(
   children: [
     Row(
       children: [
-        Expanded(child: title('هلا، $name')),
+        Expanded(
+          child: Semantics(
+            button: true,
+            label: 'خيارات الحساب',
+            child: InkWell(
+              borderRadius: radius(12),
+              enableFeedback: false,
+              onTap: clicked(
+                () => page(
+                  c,
+                  'حسابي',
+                  (ctx, _) => [
+                    moreProfile(
+                      s,
+                      worker: s.manager ? null : s.workers.firstOrNull,
+                    ),
+                    button('تسجيل الخروج', () async {
+                      if (await confirm(
+                        ctx,
+                        'تسجيل الخروج',
+                        'هل تريد الخروج من هذا الحساب؟',
+                        ok: 'خروج',
+                      ))
+                        s.logout();
+                    }, outline: true),
+                  ],
+                ),
+              ),
+              child: Row(
+                children: [
+                  Flexible(child: title('هلا، $name')),
+                  const Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 20,
+                    color: muted,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
         countButton(
           'المحادثة الجماعية',
           Icons.send_rounded,

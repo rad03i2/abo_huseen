@@ -18,10 +18,7 @@ import android.util.Base64
 import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.KeyStore
-import java.security.MessageDigest
 import java.util.concurrent.Executors
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -195,47 +192,5 @@ class SijilUpdateProvider:ContentProvider(){
     override fun openFile(uri:Uri,mode:String):ParcelFileDescriptor{
         if(mode!="r")throw FileNotFoundException()
         return ParcelFileDescriptor.open(file(uri),ParcelFileDescriptor.MODE_READ_ONLY)
-    }
-}
-internal object SijilUpdater {
-    @Synchronized fun download(c:Context,link:String,expected:String,target:Long,expectedBytes:Long,progress:(String,Long,Long)->Unit):File{
-        require(link.startsWith("https://github.com/rad03i2/abo_huseen/releases/download/"))
-        val file=File(c.cacheDir,"sijil-update.apk")
-        val tmp=File(c.cacheDir,"sijil-update.partial.apk")
-        try {
-            val connection=URL(link).openConnection() as HttpURLConnection
-            connection.connectTimeout=15000;connection.readTimeout=30000
-            val digest=MessageDigest.getInstance("SHA-256")
-            try{
-                require(connection.responseCode==200)
-                require(expectedBytes in 1L..(200L*1024*1024))
-                require(connection.url.protocol=="https" && (connection.url.host=="github.com"||connection.url.host.endsWith(".githubusercontent.com")))
-                connection.inputStream.use{input->tmp.outputStream().use{output->
-                    val buf=ByteArray(32768);var total=0L;var last=0L
-                    progress("download",0,expectedBytes)
-                    while(true){val n=input.read(buf);if(n<0)break;total+=n;require(total<=expectedBytes);digest.update(buf,0,n);output.write(buf,0,n)
-                        val now=android.os.SystemClock.elapsedRealtime()
-                        if(now-last>=180||total==expectedBytes){progress("download",total,expectedBytes);last=now}
-                    }
-                    require(total==expectedBytes)
-                }}
-            }finally{connection.disconnect()}
-            progress("verify",expectedBytes,expectedBytes)
-            val actual=digest.digest().joinToString(""){"%02x".format(it)}
-            require(expected.removePrefix("sha256:").lowercase()==actual)
-            @Suppress("DEPRECATION") val flag=if(Build.VERSION.SDK_INT>=28)PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
-            val pm=c.packageManager
-            @Suppress("DEPRECATION") val apk=pm.getPackageArchiveInfo(tmp.path,flag)?:error("apk")
-            @Suppress("DEPRECATION") val current=pm.getPackageInfo(c.packageName,flag)
-            require(apk.packageName==c.packageName)
-            @Suppress("DEPRECATION") val newer=if(Build.VERSION.SDK_INT>=28)apk.longVersionCode>current.longVersionCode else apk.versionCode>current.versionCode
-            require(newer)
-            @Suppress("DEPRECATION") val targetCode=if(Build.VERSION.SDK_INT>=28)apk.longVersionCode else apk.versionCode.toLong()
-            require(targetCode==target)
-            @Suppress("DEPRECATION") val nextSigners=if(Build.VERSION.SDK_INT>=28) apk.signingInfo?.apkContentsSigners?.toSet() else apk.signatures?.toSet()
-            @Suppress("DEPRECATION") val currentSigners=if(Build.VERSION.SDK_INT>=28) current.signingInfo?.apkContentsSigners?.toSet() else current.signatures?.toSet()
-            require(!nextSigners.isNullOrEmpty()&&nextSigners==currentSigners)
-            if(file.exists())file.delete();require(tmp.renameTo(file));return file
-        }finally{tmp.delete()}
     }
 }

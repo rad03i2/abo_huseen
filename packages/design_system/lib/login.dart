@@ -126,6 +126,12 @@ class _Login extends State<Login> {
                       ),
                     ),
                   ], main: true),
+                  if (!demo &&
+                      !activating &&
+                      Theme.of(c).platform == TargetPlatform.android) ...[
+                    gap,
+                    updateButton(c, widget.s),
+                  ],
                   if (demo && !activating) ...[
                     gap,
                     panel([
@@ -233,49 +239,61 @@ List<Widget> account(BuildContext c, Session s) => [
     ]),
     gap,
   ],
-  const InstalledVersion(),
-  panel([
-    tile(
-      'تحديث التطبيق',
-      () => checkUpdate(c, s),
-      image: 'open_file_folder',
-      detail: 'البحث عن أحدث إصدار على GitHub',
-    ),
-  ]),
   gap,
-  section('الحساب', image: 'locked_with_key'),
-  panel([
-    sub(isolate(s.data['username'])),
-    sub('آخر تحديث • ${s.updated}'),
-    tile(
-      'تغيير كلمة المرور',
-      () => edit(
-        c,
-        s,
-        'تغيير كلمة المرور',
-        'changePassword',
-        (f) => [
-          f.input('password', 'كلمة المرور الحالية', secret: true),
-          f.input('next', 'كلمة جديدة • 10 أحرف على الأقل', secret: true),
-          f.input('again', 'أعد إدخال الكلمة', secret: true),
-        ],
-        (f) {
-          if (f.text('next') != f.text('again')) throw 'الكلمتان غير متطابقتين';
-          return {'next': f.text('next'), 'password': f.text('password')};
-        },
-        save: 'حفظ وتسجيل الخروج',
-      ),
-    ),
-    tile(
-      'المساعدة',
-      () => confirm(
-        c,
-        'سِجلّ',
-        s.manager
-            ? 'اختر المشروع ثم استخدم زر الإضافة. تسجيل اليوميات يثبت الأجر، ودفع الأجر يتطلب سنداً منفصلاً.'
-            : 'راجع يومياتك مع المدير، وقدّم طلب تصحيح من الحركة إن كان متاحاً.',
-      ),
-    ),
-    tile('تسجيل الخروج', s.logout),
-  ]),
+  updateButton(c, s),
+  const SizedBox(height: 26),
+  Center(child: Text('برمجة وتصميم', style: font(13, FontWeight.w400, muted))),
+  Center(
+    child: Text('رضوان عبدالهادي', style: font(16, FontWeight.w600, ocean)),
+  ),
 ];
+
+Widget moreProfile(Session s, {RowData? worker}) {
+  final name = worker?['name'] ?? s.project['owner'] ?? 'المدير';
+  final specialty = worker?['specialty'] ?? worker?['profile']?['specialty'];
+  final role = worker == null
+      ? 'مدير المشروع'
+      : (specialty?.toString().trim().isNotEmpty == true ? specialty : 'عامل');
+  return Padding(
+    padding: const EdgeInsets.only(top: 10, bottom: 18),
+    child: Column(
+      children: [
+        Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: Colors.white,
+            border: Border.all(color: const Color(0xffc4dfda), width: 1.5),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0e003d42),
+                blurRadius: 16,
+                offset: Offset(0, 6),
+              ),
+            ],
+          ),
+          child: ClipOval(
+            child: worker == null
+                ? ColoredBox(color: mist, child: art('role_manager', 90))
+                : workerAvatar(worker, 90),
+          ),
+        ),
+        small,
+        Text(
+          name,
+          textAlign: TextAlign.center,
+          style: font(22, FontWeight.w700, ocean),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          [
+            role,
+            s.project['name'],
+          ].whereType<String>().where((v) => v.isNotEmpty).join('  •  '),
+          textAlign: TextAlign.center,
+          style: font(14, FontWeight.w500, muted),
+        ),
+      ],
+    ),
+  );
+}
