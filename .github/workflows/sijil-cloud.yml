@@ -1,7 +1,8 @@
 name: Sijil Supabase Android
 on:
   push:
-    branches: [sijil-cloud-android]
+    branches: [sijil-cloud-android, fix/android-startup-compatibility]
+    paths-ignore: ["**/*.md"]
   workflow_dispatch:
 permissions:
   contents: read
