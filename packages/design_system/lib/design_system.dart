@@ -17,6 +17,7 @@ part 'ledger_cards.dart';
 part 'login.dart';
 part 'updates.dart';
 part 'communication.dart';
+part 'accounts.dart';
 
 const bg = Color(0xfff4f7f8),
     ink = Color(0xff151619),
@@ -244,6 +245,8 @@ int workerPortraitNumber(RowData w) {
 
 int workerPortraitIndex(RowData w) => workerPortraitNumber(w) % 8;
 Widget workerAvatar(RowData w, [double size = 52]) {
+  if ((w['photo'] as String?)?.isNotEmpty == true)
+    return profilePhoto(w['photo'], size);
   final number = workerPortraitNumber(w);
   final index = workerPortraitIndex(w);
   // Separate rotations of the background keep subsequent sets distinguishable.
@@ -468,9 +471,14 @@ class _App extends State<Sijil> with WidgetsBindingObserver {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const CircularProgressIndicator(),
+                      art(s.manager ? 'role_manager' : 'role_worker', 80),
                       gap,
-                      sub('استعادة تسجيل الدخول'),
+                      if (!s.offline)
+                        const SizedBox(
+                          width: 110,
+                          child: LinearProgressIndicator(),
+                        ),
+                      if (s.offline) sub('تحقق من اتصال الإنترنت'),
                       if (s.offline) button('إعادة المحاولة', s.restore),
                       if (s.offline) link('تسجيل الخروج', s.logout),
                     ],
@@ -772,47 +780,7 @@ Widget header(BuildContext c, Session s, String name) => Column(
   children: [
     Row(
       children: [
-        Expanded(
-          child: Semantics(
-            button: true,
-            label: 'خيارات الحساب',
-            child: InkWell(
-              borderRadius: radius(12),
-              enableFeedback: false,
-              onTap: clicked(
-                () => page(
-                  c,
-                  'حسابي',
-                  (ctx, _) => [
-                    moreProfile(
-                      s,
-                      worker: s.manager ? null : s.workers.firstOrNull,
-                    ),
-                    button('تسجيل الخروج', () async {
-                      if (await confirm(
-                        ctx,
-                        'تسجيل الخروج',
-                        'هل تريد الخروج من هذا الحساب؟',
-                        ok: 'خروج',
-                      ))
-                        s.logout();
-                    }, outline: true),
-                  ],
-                ),
-              ),
-              child: Row(
-                children: [
-                  Flexible(child: title('هلا، $name')),
-                  const Icon(
-                    Icons.keyboard_arrow_down_rounded,
-                    size: 20,
-                    color: muted,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+        Expanded(child: title('هلا، ${s.data["display"] ?? name}')),
         countButton(
           'المحادثة الجماعية',
           Icons.send_rounded,
@@ -835,40 +803,54 @@ Widget header(BuildContext c, Session s, String name) => Column(
       ],
     ),
     pair(
-      InkWell(
-        enableFeedback: false,
-        onTap: clicked(
-          () => menu(c, 'اختر المشروع', [
-            for (final p in rows(s.data['projects']))
-              (
-                p['name'] as String,
-                'building_construction',
-                p['archived'] == true ? 'مؤرشف' : '',
-                () async {
-                  try {
-                    await s.refresh(projectId: p['id']);
-                  } catch (_) {
-                    if (c.mounted) message(c, 'تعذر فتح المشروع، حاول مجدداً');
-                  }
-                },
+      !s.manager
+          ? Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: sub(s.project['name'], teal),
+            )
+          : InkWell(
+              enableFeedback: false,
+              onTap: clicked(
+                () => menu(c, 'اختر المشروع', [
+                  for (final p in rows(s.data['projects']))
+                    (
+                      p['name'] as String,
+                      'building_construction',
+                      p['id'] == s.project['id']
+                          ? 'الموقع الحالي'
+                          : p['archived'] == true
+                          ? 'مؤرشف'
+                          : '',
+                      () async {
+                        try {
+                          await s.refresh(
+                            projectId: p['id'],
+                            start: s.today,
+                            end: s.today,
+                          );
+                        } catch (_) {
+                          if (c.mounted)
+                            message(c, 'تعذر فتح المشروع، حاول مجدداً');
+                        }
+                      },
+                    ),
+                ]),
               ),
-          ]),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(child: sub(s.project['name'], teal)),
-              const Icon(
-                FluentIcons.chevron_down_24_regular,
-                size: 16,
-                color: teal,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(child: sub(s.project['name'], teal)),
+                    const Icon(
+                      FluentIcons.chevron_down_24_regular,
+                      size: 16,
+                      color: teal,
+                    ),
+                  ],
+                ),
               ),
-            ],
-          ),
-        ),
-      ),
+            ),
       sub(pretty(s.today)),
     ),
   ],

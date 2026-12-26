@@ -153,12 +153,29 @@ Deno.serve(async (request) => {
             "تعذّر تعيين كلمة المرور",
           );
         },
-        async create(name: string, worker: string, org: string) {
+        async taken(name:string) {
+          return (await sql`select 1 from sijil.memberships where username=${name}`).length > 0;
+        },
+        // Vault keeps reusable credentials separate from normal membership reads.
+        async protect(user: Item, password:string) {
+          if(user.secretRef){
+            await sql`select vault.update_secret(${user.secretRef}::uuid,${password}::text)`;
+            return user.secretRef;
+          }
+          const [r]=await sql`select vault.create_secret(${password}::text) as id`;
+          return r.id;
+        },
+        async reveal(user: Item) {
+          const [r]=await sql`select decrypted_secret as value from vault.decrypted_secrets where id=${user.secretRef}::uuid`;
+          check(r?.value,"تعذر تحميل بيانات المشاركة");
+          return r.value;
+        },
+        async create(name: string, worker: string | null, org: string, password?:string) {
           const email = crypto.randomUUID() + "@" + env("SIJIL_AUTH_DOMAIN");
           const created = await auth("/admin/users", "POST", {
             email,
             email_confirm: true,
-            password: crypto.randomUUID() + crypto.randomUUID(),
+            password: password ?? crypto.randomUUID() + crypto.randomUUID(),
           });
           check(created?.id, "تعذّر تفعيل الحساب");
           provisioned = created.id;

@@ -21,7 +21,8 @@ export async function deviceAction(sql, user, sessionId, action, args) {
       join sijil.memberships m on m.uid=i.recipient and m.org=i.org
       where d.binding=${args.binding} and d.session_id=${sessionId} and i.recipient=${user.uid}
         and i.org=${user.org} and i.seq=${args.seq} and i.read_at is null
-        and (m.worker is null or exists (
+        and (not (m.security_state ? 'supervisor') or (m.security_state->'sites') ? i.project::text)
+       and (m.worker is null or exists (
           select from sijil.assignments a join sijil.workers w on w.org=a.org and w.id=a.worker
           where a.org=i.org and a.project=i.project and a.worker=m.worker
           and coalesce(w.body->>'archived','false')<>'true'))`;
@@ -87,6 +88,7 @@ export async function dispatch(sql, send) {
        and exists(select from jsonb_array_elements(m.security_state->'sessions') s
           where s->>'session'=d.session_id::text
           and greatest((s->>'expires')::bigint,(s->>'renewableUntil')::bigint)>extract(epoch from now())*1000)
+       and (not (m.security_state ? 'supervisor') or (m.security_state->'sites') ? i.project::text)
        and (m.worker is null or exists(
           select from sijil.assignments a join sijil.workers w on w.org=a.org and w.id=a.worker
           where a.org=i.org and a.project=i.project and a.worker=m.worker

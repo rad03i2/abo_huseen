@@ -37,10 +37,10 @@ class _Manager extends State<Manager> {
             gap,
             panel([
               art('building_construction', 72),
-              strong('ابدأ بتعريف مشروعك'),
+              strong('ابدأ بتعريف موقع العمل الأول'),
               gap,
-              button('تهيئة المشروع', () => setup(c, s)),
-              link('الخروج', s.logout),
+              button('إنشاء موقع عمل', () => setup(c, s)),
+              if (!demo) photoControl(c, s),
             ]),
           ]),
         ),

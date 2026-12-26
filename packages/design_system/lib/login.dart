@@ -122,7 +122,7 @@ class _Login extends State<Login> {
                                 defaultValue:
                                     'راجع مالك المشروع لإعادة تفعيل حسابك عبر القناة الموثوقة.',
                               )
-                            : 'اطلب من المدير فتح ملفك ← الإعدادات ← دخول تطبيق العامل ← إصدار كلمة مؤقتة جديدة. أدخلها هنا ثم عيّن كلمة خاصة.',
+                            : 'اطلب من المدير فتح ملفك ومشاركة معلومات الدخول معك.',
                       ),
                     ),
                   ], main: true),
@@ -249,10 +249,11 @@ List<Widget> account(BuildContext c, Session s) => [
 ];
 
 Widget moreProfile(Session s, {RowData? worker}) {
-  final name = worker?['name'] ?? s.project['owner'] ?? 'المدير';
+  final name =
+      worker?['name'] ?? s.data['display'] ?? s.project['owner'] ?? 'المدير';
   final specialty = worker?['specialty'] ?? worker?['profile']?['specialty'];
   final role = worker == null
-      ? 'مدير المشروع'
+      ? (s.data['supervisor'] == true ? 'مشرف' : 'مدير المشروع')
       : (specialty?.toString().trim().isNotEmpty == true ? specialty : 'عامل');
   return Padding(
     padding: const EdgeInsets.only(top: 10, bottom: 18),
@@ -273,7 +274,9 @@ Widget moreProfile(Session s, {RowData? worker}) {
             ],
           ),
           child: ClipOval(
-            child: worker == null
+            child: (s.data['photo'] as String?)?.isNotEmpty == true
+                ? profilePhoto(s.data['photo'], 90)
+                : worker == null
                 ? ColoredBox(color: mist, child: art('role_manager', 90))
                 : workerAvatar(worker, 90),
           ),

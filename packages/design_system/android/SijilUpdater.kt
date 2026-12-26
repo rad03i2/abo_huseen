@@ -22,7 +22,7 @@ internal object SijilUpdater {
     }
 
     @Suppress("DEPRECATION")
-    fun verify(c: Context, file: File, target: Long) {
+    fun verify(c: Context, file: File, target: Long, sharePackage: String? = null) {
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES
                     else PackageManager.GET_SIGNATURES
         val pm = c.packageManager
@@ -32,22 +32,24 @@ internal object SijilUpdater {
         val apk = pm.getPackageArchiveInfo(file.path, flags or PackageManager.GET_SIGNATURES)
             ?: throw UpdateError("archive")
         val current = pm.getPackageInfo(c.packageName, flags)
-        if (apk.packageName != current.packageName) throw UpdateError("package")
-        if (code(apk) != target || target <= code(current)) throw UpdateError("version")
+        if (apk.packageName != (sharePackage ?: current.packageName)) throw UpdateError("package")
+        if (code(apk) != target || (sharePackage == null && target <= code(current))) throw UpdateError("version")
         requireSameSigners(apk, current)
     }
 
     @Synchronized
     fun download(c: Context, link: String, expected: String, target: Long, bytes: Long,
-                 asset: Long, progress: (String,Long,Long) -> Unit) {
-        val sources = updateSources(c.packageName, link, target, asset)
+                 asset: Long, sharePackage: String? = null, progress: (String,Long,Long) -> Unit) {
+        if (sharePackage != null && c.packageName != "iq.sijil.manager") throw UpdateError("package")
+        val sources = updateSources(sharePackage ?: c.packageName, link, target, asset)
         if (!expected.matches(Regex("sha256:[a-fA-F0-9]{64}")) || bytes !in 1..maxApk)
             throw UpdateError("metadata")
         val sha = expected.substringAfter(':')
-        val file = File(c.cacheDir, "sijil-update.apk")
+        val dir = if (sharePackage == null) c.cacheDir else File(c.cacheDir, "outgoing-${updateName(sharePackage)}").also { it.mkdirs() }
+        val file = File(dir, if (sharePackage == null) "sijil-update.apk" else updateName(sharePackage))
         // Never resume a partial APK for a different release, even at the same size.
-        val part = File(c.cacheDir, "sijil-$sha.partial.apk")
-        c.cacheDir.listFiles()?.filter {
+        val part = File(dir, "sijil-$sha.partial.apk")
+        dir.listFiles()?.filter {
             it.name.startsWith("sijil-") && it.name.endsWith(".partial.apk") && it != part
         }?.forEach { it.delete() }
         val candidate = if (file.matchesApk(bytes, sha)) file else {
@@ -59,7 +61,7 @@ internal object SijilUpdater {
         }
         progress("verify", bytes, bytes)
         try {
-            verify(c, candidate, target)
+            verify(c, candidate, target, sharePackage)
         } catch (e: Exception) {
             candidate.delete()
             throw e

@@ -50,6 +50,79 @@ open class SijilActivity : FlutterActivity() {
     }
     private fun progress(phase:String,done:Long,total:Long){runOnUiThread{progressChannel?.invokeMethod("progress",mapOf("phase" to phase,"done" to done,"total" to total))}}
     private var update:Update?=null
+    private var picking:MethodChannel.Result?=null
+    private fun pick(photo:Boolean,result:MethodChannel.Result){
+        if(picking!=null){result.error("busy","الاختيار مفتوح",null);return}
+        val intent=if(photo) Intent(Intent.ACTION_OPEN_DOCUMENT).apply{
+            type="image/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        } else Intent(Intent.ACTION_PICK).apply{
+            type=android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE
+        }
+        picking=result
+        try{startActivityForResult(intent,if(photo)826 else 825)}
+        catch(e:Exception){picking=null;throw e}
+    }
+
+    private fun selected(uri:Uri,photo:Boolean):String?{
+        require(uri.scheme=="content")
+        if(!photo){
+            val column=android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
+            return contentResolver.query(uri,arrayOf(column),null,null,null)?.use{
+                if(it.moveToFirst()) it.getString(0) else null
+            }
+        }
+        val opts=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+        contentResolver.openInputStream(uri)!!.use{BitmapFactory.decodeStream(it,null,opts)}
+        require(opts.outWidth in 1..30000 && opts.outHeight in 1..30000)
+        while(maxOf(opts.outWidth,opts.outHeight)/opts.inSampleSize.coerceAtLeast(1)>768)
+            opts.inSampleSize=opts.inSampleSize.coerceAtLeast(1)*2
+        opts.inJustDecodeBounds=false
+        val bitmap=contentResolver.openInputStream(uri)!!.use{BitmapFactory.decodeStream(it,null,opts)}!!
+        val orientation=runCatching{contentResolver.openInputStream(uri)!!.use{
+            android.media.ExifInterface(it).getAttributeInt("Orientation",1)
+        }}.getOrDefault(1)
+        val side=minOf(bitmap.width,bitmap.height)
+        val transform=Matrix().apply{
+            setScale(160f/side,160f/side)
+            postRotate(when(orientation){3,4->180f;5,6->90f;7,8->270f;else->0f})
+            if(orientation in listOf(2,4,5,7))postScale(-1f,1f)
+        }
+        val thumb=Bitmap.createBitmap(bitmap,(bitmap.width-side)/2,(bitmap.height-side)/2,side,side,transform,true)
+        val out=ByteArrayOutputStream()
+        thumb.compress(Bitmap.CompressFormat.JPEG,78,out)
+        if(out.size()>24576){out.reset();thumb.compress(Bitmap.CompressFormat.JPEG,55,out)}
+        return android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP)
+    }
+
+    private fun shareLogin(args:Map<*,*>){
+        require(packageName=="iq.sijil.manager")
+        val number=args["number"] as String
+        require(number.isEmpty()||number.matches(Regex("[1-9][0-9]{7,14}")))
+        val intent=Intent(Intent.ACTION_SEND).apply{
+            type="text/plain"
+            putExtra(Intent.EXTRA_TEXT,args["text"] as String)
+            if(args["attach"]==true){
+                val name=updateName(args["pkg"] as String)
+                val uri=Uri.parse("content://$packageName.updates/$name")
+                type="application/vnd.android.package-archive"
+                putExtra(Intent.EXTRA_STREAM,uri)
+                clipData=ClipData.newUri(contentResolver,name,uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        if(number.isNotEmpty()){
+            // Some versions accept this recipient hint and some open a picker.
+            for(pkg in listOf("com.whatsapp","com.whatsapp.w4b")){
+                try{
+                    startActivity(Intent(intent).setPackage(pkg).putExtra("jid","$number@s.whatsapp.net"))
+                    return
+                }catch(_:ActivityNotFoundException){}
+            }
+        }
+        startActivity(Intent.createChooser(intent,"اختر المستلم"))
+    }
+
 
     // Flutter delegates SystemSound.click to decorView.playSoundEffect. Keep
     // that view muted, without changing the device's system-wide sound settings.
@@ -88,6 +161,14 @@ open class SijilActivity : FlutterActivity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==825||requestCode==826){
+            val reply=picking?:return
+            picking=null
+            val uri=data?.data
+            if(resultCode!=RESULT_OK||uri==null)reply.success(null)
+            else background(reply){selected(uri,requestCode==826)}
+            return
+        }
         val request=update?:return
         if(requestCode==824){
             val actual=installedCode()
@@ -175,6 +256,21 @@ open class SijilActivity : FlutterActivity() {
         MethodChannel(engine.dartExecutor.binaryMessenger,"iq.sijil/runtime").setMethodCallHandler { call,result ->
           try {
             when(call.method){
+              "pickPhone","pickPhoto"->pick(call.method=="pickPhoto",result)
+              "shareLogin"->{shareLogin(call.arguments as Map<*,*>);result.success(null)}
+              "prepareShare"->{
+                  val a=call.arguments as Map<*,*>
+                  fun num(k:String)=(a[k] as Number).toLong()
+                  Thread {
+                      try{
+                          SijilUpdater.download(app,a["url"] as String,a["sha"] as String,num("target"),
+                              num("bytes"),num("asset"),a["pkg"] as String){phase,done,total->
+                              runOnUiThread{progressChannel?.invokeMethod("shareProgress",mapOf("phase" to phase,"done" to done,"total" to total))}
+                          }
+                          runOnUiThread{result.success(null)}
+                      }catch(_:Exception){runOnUiThread{result.error("apk","تعذر تجهيز نسخة موثوقة",null)}}
+                  }.start()
+              }
               "loadSession"->background(result){SijilRuntime.load(app)}
               "saveSession"->{val value=call.arguments as String;background(result){SijilRuntime.save(app,value);null}}
               "clearSession"->background(result){SijilRuntime.clear(app);null}

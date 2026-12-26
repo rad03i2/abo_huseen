@@ -130,8 +130,9 @@ void newWorker(BuildContext c, Session s, {RowData? w}) {
     (f) => [
       if (fresh) ...[
         f.input('name', 'اسم العامل'),
-        f.input('phone', 'الهاتف • اختياري'),
-        f.input('specialty', 'الاختصاص'),
+        f.input('phone', 'رقم الهاتف'),
+        phoneControl(f),
+        if (!demo) sub('يمكنك الحفظ دون رقم. يُنشأ حساب العامل تلقائياً.'),
       ],
       f.day('date', fresh ? 'بدء العمل' : 'من أي تاريخ؟'),
       ...policy(f, personal: true),
@@ -152,7 +153,8 @@ void newWorker(BuildContext c, Session s, {RowData? w}) {
     review: (f) =>
         "${w?['name'] ?? f.text('name')} • ${s.cash(f.v['day'])} • ${f.n('standard')} دقيقة\nيسري من ${f.date}",
     done: (r) {
-      if (fresh) profile(c, s, r['worker'], 2);
+      if (fresh && c.mounted && find(s.workers, r['worker']) != null)
+        profile(c, s, r['worker'], 2);
     },
   );
 }
@@ -252,14 +254,12 @@ void profile(BuildContext c, Session s, String id, [int tab = 0]) {
               infoLine('تاريخ الإصدار', isolate(stamp(w['issued']))),
           ],
           gap,
-          button(
-            w['username'] == null
-                ? 'إنشاء بيانات الدخول'
-                : 'إصدار كلمة مؤقتة جديدة',
-            () => access(x, s, w),
-          ),
-          if (w['username'] != null)
-            link('تعطيل الوصول', () => access(x, s, w, disable: true)),
+          if (s.data['supervisor'] != true) ...[
+            if (demo)
+              button('دخول تجريبي', () => access(x, s, w))
+            else
+              ...accessControls(x, s, w, worker: true),
+          ],
         ]),
         gap,
         panel([
@@ -283,6 +283,7 @@ void profile(BuildContext c, Session s, String id, [int tab = 0]) {
               (f) => [
                 f.input('name', 'الاسم'),
                 f.input('phone', 'الهاتف'),
+                phoneControl(f),
                 f.input('specialty', 'الاختصاص'),
               ],
               (f) => {...f.v, 'worker': id},

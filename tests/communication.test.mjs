@@ -39,6 +39,15 @@ test("private project chat, idempotent sending, unread counts and personal payme
    r=await communicate(sql,maher,{project:p,action:"comm"});assert.equal(r.notices[0].title,"سلفة جديدة");assert.match(r.notices[0].body,/٤٥|45/);
    const isolated=await communicate(sql,taha,{project:p,action:"comm"});
    assert.equal(isolated.notices.some(n=>n.title==="سلفة جديدة"),false);
+   const lead=id(), leadUser={uid:lead,org,name:"lead"};
+   await sql`insert into auth.users values(${lead})`;
+   await sql`insert into sijil.memberships(uid,org,username,security_state) values(${lead},${org},'lead',${JSON.stringify({supervisor:true,sites:[id()],sessions:[]})}::jsonb)`;
+   await assert.rejects(communicate(sql,leadUser,{project:p,action:"comm"}),/لا صلاحية/);
+   await sql`update sijil.memberships set security_state=${JSON.stringify({display:"مشرف",supervisor:true,sites:[p],photo:"fixture",sessions:[]})}::jsonb where uid=${lead}`;
+   const msg=await communicate(sql,leadUser,{project:p,action:"chatSend",args:{key:id(),message:"رسالة اختبار"}});
+   assert.equal(msg.messages[0].name,"مشرف");
+   assert.equal(msg.messages[0].supervisor,true);
+   assert.equal(msg.photos[msg.messages[0].portraitKey],"fixture");
    await db.exec("set role authenticated");await assert.rejects(db.query("select * from sijil.inbox"),/permission denied/);
  }finally{await db.close();}
 });

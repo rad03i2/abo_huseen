@@ -82,7 +82,9 @@ class _CommunicationState extends State<_Communication> {
     }catch(e){if(mounted)message(context,e is String?e:'تعذر الإرسال • حاول مرة أخرى');}
     finally{if(mounted)setState(()=>busy=false);}
   }
-  Widget avatar(RowData e)=>e['manager']==true
+  Widget avatar(RowData e)=>s.communication['photos']?[e['portraitKey']]!=null
+      ? profilePhoto(s.communication['photos'][e['portraitKey']],43)
+      : e['manager']==true
       ? Container(width:43,height:43,decoration:BoxDecoration(color:const Color(0xffdce8e6),borderRadius:radius(14)),child:art('role_manager',41))
       : workerAvatar(e,43);
   Widget bubble(RowData e){
@@ -96,7 +98,7 @@ class _CommunicationState extends State<_Communication> {
         decoration:BoxDecoration(color:mine?const Color(0xffe2f4ef):Colors.white,borderRadius:radius(18),border:Border.all(color:line)),
         child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           Wrap(spacing:6,crossAxisAlignment:WrapCrossAlignment.center,children:[
-            Text('${e['name']??''}${mine?' (أنت)':''}',style:font(14,FontWeight.w700,teal)),if(e['manager']==true)badge('المدير'),
+            Text('${e['name']??''}${mine?' (أنت)':''}',style:font(14,FontWeight.w700,teal)),if(e['manager']==true)badge(e['supervisor']==true?'مشرف':'المدير'),
           ]),
           const SizedBox(height:4),
           SelectableText('${e['message']??''}',style:font(16,FontWeight.w500)),

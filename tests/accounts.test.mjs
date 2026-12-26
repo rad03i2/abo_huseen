@@ -1,0 +1,106 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {randomUUID as id} from "node:crypto";
+import {blank} from "../supabase/functions/sijil/commands.mjs";
+import {serve} from "../supabase/functions/sijil/service.mjs";
+import {firstName,generated,freeName} from "../supabase/functions/sijil/accounts.mjs";
+import {today} from "../supabase/functions/sijil/rules.mjs";
+
+test("Arabic first name, alphabetic collision suffixes and eight characters",async()=>{
+  assert.equal(firstName(" أَحْمَد محمود أحمد "),"ahmed");
+  assert.equal(firstName("طه محمد"),"taha");
+  assert.equal(firstName("مَاهِر علي"),"maher");
+  assert.equal(firstName("رضوان"),"radwan");
+  assert.equal(await freeName({taken:async n=>n.length<=6},"أحمد"),"ahmedaa");
+  for(let n=0;n<100;n++)assert.match(generated(),/^(?=.*[A-Z])(?=.*[a-z])(?=.*\d)[A-Za-z0-9]{8}$/);
+});
+
+async function fixture(){
+  const db=blank(), people=[],passwords=new Map(),vault=new Map(),ops=new Map(),org=id();
+  const store={
+    async create(name,worker,org,pwd){
+      const u={uid:id(),name,worker,org,disabled:false,sessions:[],attempts:0};
+      people.push(u);passwords.set(u.uid,pwd);return u;
+    },
+    async password(u,p){passwords.set(u.uid,p)},
+    async protect(u,p){const ref=u.secretRef??id();vault.set(ref,p);return ref},
+    async reveal(u){return vault.get(u.secretRef)},
+    async taken(name){return people.some(x=>x.name===name)},
+    async find(name){return people.find(x=>x.name===name)},
+    async load(){return db},
+    async save(){},
+    async accounts(){return people},
+    async valid(){return true},
+    async verify(u,p){return passwords.get(u.uid)===p?{token:id(),refreshToken:id()}:null},
+    async operation(org,uid,k){return ops.get(uid+k)},
+    async commit(db,u,k,op){ops.set(u.uid+k,op)}
+  };
+  const login=(username,password,role="manager")=>serve(store,{action:"login",remember:true,role,args:{username,password}});
+  const owner=await store.create("test.owner@example.invalid",null,org,id());
+  const manager=await login(owner.name,passwords.get(owner.uid));
+  const run=(account,project,action,args={},key=id(),version=db.version)=>serve(store,{token:account.token,username:account.username,action,args,project,date:today(),version,key});
+  const project=async(name)=>(await run(manager,null,"createProject",{
+    name,owner:"المدير",contractor:"طرف",label:"المقاول",standard:480,currency:"د.ع",book:today(),
+    rates:Array.from({length:5},(_,i)=>({unit:i%2?"عمود":"متر",price:null}))
+  })).project;
+  return {db,people,login,run,manager,project,ops,store};
+}
+
+test("provision once, no cleartext in ordinary snapshots or retry results, disable revokes all sessions",async()=>{
+  const {db,run,people,login,manager,project,ops,store}=await fixture();
+  const a=await project("موقع أ");
+  const input={name:"أحمد محمود",standard:480},key=id();
+  const w=await run(manager,a,"createWorker",input,key);
+  assert.equal((await run(manager,a,"createWorker",input,key,1)).worker,w.worker);
+  assert.equal(people.length,2);
+  const account=await run(manager,a,"shareLogin",{worker:w.worker});
+  assert.equal(account.username,"ahmed");
+  assert.deepEqual(await run(manager,a,"shareLogin",{worker:w.worker}),account);
+  const worker=await login(account.username,account.password,"worker");
+  assert.ok(worker.token);
+  const second=await login(account.username,account.password,"worker");
+  const fresh=await project("موقع ب");
+  const empty=await run(manager,fresh,"read");
+  assert.deepEqual(empty.workers,[]);assert.deepEqual(empty.others,[]);
+  await assert.rejects(run(manager,fresh,"shareLogin",{worker:w.worker}));
+  await assert.rejects(run(worker,fresh,"read"));
+  const next=await run(manager,fresh,"createWorker",input);
+  assert.equal((await run(manager,fresh,"shareLogin",{worker:next.worker})).username,"ahmeda");
+  await assert.rejects(run(worker,a,"shareLogin",{worker:w.worker}));
+  await assert.rejects(run(manager,fresh,"assign",{worker:w.worker}));
+  await run(manager,a,"setAccess",{worker:w.worker,enabled:false});
+  await assert.rejects(run(worker,a,"read"),/انتهت/);
+  await assert.rejects(serve(store,{action:"renew",username:worker.username,refreshToken:second.refreshToken}),/انتهت/);
+  assert.ok((await login(account.username,account.password,"worker")).error);
+  await assert.rejects(run(manager,a,"shareLogin",{worker:w.worker}));
+  await run(manager,a,"setAccess",{worker:w.worker,enabled:true});
+  await assert.rejects(run(worker,a,"read"),/انتهت/);
+  assert.ok((await login(account.username,account.password,"worker")).token);
+  const snapshot=await run(manager,a,"read");
+  assert.equal(snapshot.workers[0].shareable,true);
+  assert.equal(JSON.stringify([snapshot,people,[...ops],db]).includes(account.password),false);
+});
+
+test("supervisor scope is enforced by service even for forged manager actions",async()=>{
+  const {run,manager,login,project}=await fixture();
+  const a=await project("موقع أ"),b=await project("موقع ب");
+  const args={username:"lead",password:id(),display:"مشرف اختبار",sites:[a]};
+  await assert.rejects(run(manager,a,"newSupervisor",{...args,sites:[id()]}));
+  await run(manager,a,"newSupervisor",args);
+  const u=await login(args.username,args.password);
+  assert.ok(u.token);
+  assert.equal((await run(manager,a,"shareLogin",{username:"lead"})).password,args.password);
+  const read=await run(u,a,"read");
+  assert.deepEqual(read.projects.map(x=>x.id),[a]);
+  assert.equal(read.supervisors,undefined);
+  assert.equal(read.display,args.display);
+  await assert.rejects(run(u,b,"read"));
+  await assert.rejects(run(u,b,"pdf"));
+  for(const op of ["settings","archiveProject","createProject","shareLogin","newSupervisor","setAccess","issueWorker","disableAccess","assign"])
+    await assert.rejects(run(u,a,op,args));
+  const w=await run(u,a,"createWorker",{name:"حسن",standard:480});
+  await assert.rejects(run(u,a,"shareLogin",{worker:w.worker}));
+  await assert.rejects(run(u,a,"portrait",{photo:"invalid"}));
+  await run(manager,a,"setAccess",{username:"lead",enabled:false});
+  await assert.rejects(run(u,a,"read"),/انتهت/);
+});

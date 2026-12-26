@@ -181,6 +181,10 @@ internal class SijilEffects(private val c:Context){
 class SijilUpdateProvider:ContentProvider(){
     override fun onCreate()=true
     private fun file(uri:Uri):File{
+        if (context!!.packageName=="iq.sijil.manager" && uri.path in listOf("/sijil-worker.apk","/sijil-manager.apk")) {
+            val name=uri.lastPathSegment!!
+            return File(context!!.cacheDir,"outgoing-$name/$name")
+        }
         if(uri.path!="/update.apk")throw FileNotFoundException()
         return File(context!!.cacheDir,"sijil-update.apk")
     }
@@ -188,7 +192,7 @@ class SijilUpdateProvider:ContentProvider(){
     override fun insert(uri:Uri,v:ContentValues?)=null
     override fun update(uri:Uri,v:ContentValues?,s:String?,a:Array<String>?)=0
     override fun delete(uri:Uri,s:String?,a:Array<String>?)=0
-    override fun query(uri:Uri,p:Array<String>?,s:String?,a:Array<String>?,o:String?):MatrixCursor=MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE)).apply{addRow(arrayOf("sijil-update.apk",file(uri).length()))}
+    override fun query(uri:Uri,p:Array<String>?,s:String?,a:Array<String>?,o:String?):MatrixCursor=MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE)).apply{addRow(arrayOf(file(uri).name,file(uri).length()))}
     override fun openFile(uri:Uri,mode:String):ParcelFileDescriptor{
         if(mode!="r")throw FileNotFoundException()
         return ParcelFileDescriptor.open(file(uri),ParcelFileDescriptor.MODE_READ_ONLY)

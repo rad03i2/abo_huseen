@@ -136,7 +136,7 @@ export function view(db, user, q = {}, full = false) {
         ...s,
         day,
         upcoming,
-        assigned: db.projects
+        assigned: allowed
           .filter(
             (o) =>
               o.members.includes(w.id) &&
@@ -232,7 +232,7 @@ export function view(db, user, q = {}, full = false) {
     .filter((a) => a.project === p.id)
     .slice(-limit)
     .reverse();
-  out.others = db.workers
+  out.others = user.supervisor ? [] : db.workers
     .filter((w) => !p.members.includes(w.id))
     .map(({ name, id, code }) => ({ name, id, code }));
   out.recent = entries

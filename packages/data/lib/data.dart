@@ -140,7 +140,12 @@ class Session extends ChangeNotifier {
         auth=result;
         await _persist();
       }
-      await refresh(start:baghdad,end:baghdad,projectId:saved['project']);
+      try {
+        await refresh(start:baghdad,end:baghdad,projectId:saved['project']);
+      }catch(e){
+        if(e!='لا صلاحية للمشروع'||epoch!=generation)rethrow;
+        await refresh(start:baghdad,end:baghdad);
+      }
       if(epoch!=generation||_disposed)return;
       _restored=true;await _persist();_start();
       if(!demo)unawaited(runtime.invokeMethod<void>('notificationsPermission').catchError((_){}));
@@ -392,7 +397,7 @@ class Session extends ChangeNotifier {
     );
     if (serial != reads || _disposed) return;
     final previousProject=project['id'];
-    if(previousProject!=r['project']?['id']){homeData={};communication={};_commSerial++;}
+    if(previousProject!=r['project']?['id']){homeData={};communication={};_commSerial++;periodChoice=0;availableMonths.clear();}
     data = r;
     if(previousProject!=project['id'] && vault!=null && auth.isNotEmpty && _restored) unawaited(_persist().catchError((_){}));
     if(!manager && homeData.isEmpty && r['to']==r['today'])homeData=r;

@@ -176,6 +176,7 @@ class _WorkerHome extends State<WorkerHome> {
       _ => [
         title('المزيد'),
         moreProfile(s, worker: w),
+        if (!demo) photoControl(c, s),
         section('طلباتي', image: 'clipboard'),
         if (rows(s.data['requests']).where((r) => r['type'] != 'leave').isEmpty)
           sub('لا توجد طلبات'),

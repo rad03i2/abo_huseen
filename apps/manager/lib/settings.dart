@@ -72,6 +72,12 @@ void setup(
       ],
     },
     initial: {
+      if (!update && !price) ...{
+        'owner': s.data['display'] ?? '',
+        'currency': 'د.ع',
+        'standard': 480,
+        for (int i = 0; i < 5; i++) 'u$i': i.isOdd ? 'عمود' : 'م²',
+      },
       if (update) ...p,
       if (update) ...p['policy'],
       'date': s.today,
@@ -161,8 +167,11 @@ void requests(BuildContext c, Session s) => page(
   c,
   'طلبات العمال',
   (x, set) => [
-    if (rows(s.data['requests']).where((r)=>r['type']!='leave').isEmpty) empty('لا طلبات'),
-    for (final r in rows(s.data['requests']).where((r)=>r['type']!='leave')) ...[
+    if (rows(s.data['requests']).where((r) => r['type'] != 'leave').isEmpty)
+      empty('لا طلبات'),
+    for (final r in rows(
+      s.data['requests'],
+    ).where((r) => r['type'] != 'leave')) ...[
       panel([
         strong(
           "${find(s.workers, r['worker'])?['name']} • ${types[r['type']]}",
@@ -226,24 +235,36 @@ void requests(BuildContext c, Session s) => page(
 List<Widget> more(BuildContext c, Session s) => [
   title('المزيد'),
   moreProfile(s),
+  if (!demo) photoControl(c, s),
+  if (!demo && s.data['supervisor'] != true)
+    panel([
+      tile(
+        'المشرفون',
+        () => supervisorList(c, s),
+        image: 'role_manager',
+        detail: 'إضافة مشرف وإدارة صلاحيات الدخول',
+      ),
+    ]),
   section('الموقع والاتفاق', image: 'building_construction'),
   panel([
     tile('كل أعمال الموقع', () => jobs(c, s)),
     tile('أسعار الفقرات', () => setup(c, s, price: true)),
-    tile('إعدادات المشروع والدوام والطلبات', () => setup(c, s, update: true)),
-    tile(demo ? 'جرّب بدء مشروع فارغ' : 'إضافة مشروع', () => setup(c, s)),
-    tile(
-      s.project['archived'] == true ? 'إعادة تفعيل المشروع' : 'أرشفة المشروع',
-      () => edit(
-        c,
-        s,
-        'مراجعة الرصيد',
-        'archiveProject',
-        (f) => [strong(s.cash(s.data['contract']['balance'])), payroll(s)],
-        (f) => {},
-        save: 'تأكيد',
+    if (s.data['supervisor'] != true) ...[
+      tile('إعدادات المشروع والدوام والطلبات', () => setup(c, s, update: true)),
+      tile(demo ? 'جرّب بدء مشروع فارغ' : 'إنشاء موقع عمل', () => setup(c, s)),
+      tile(
+        s.project['archived'] == true ? 'إعادة تفعيل المشروع' : 'أرشفة المشروع',
+        () => edit(
+          c,
+          s,
+          'مراجعة الرصيد',
+          'archiveProject',
+          (f) => [strong(s.cash(s.data['contract']['balance'])), payroll(s)],
+          (f) => {},
+          save: 'تأكيد',
+        ),
       ),
-    ),
+    ],
   ]),
   section('إدارة الفريق', image: 'rescue_workers_helmet'),
   panel([
@@ -254,23 +275,6 @@ List<Widget> more(BuildContext c, Session s) => [
       detail:
           "قيد المراجعة ${rows(s.data['requests']).where((r) => r['status'] == 'قيد المراجعة').length}",
     ),
-    if (rows(s.data['others']).isNotEmpty)
-      tile(
-        'تعيين عامل من مشروع آخر',
-        () => edit(
-          c,
-          s,
-          'تعيين عامل',
-          'assign',
-          (f) => [
-            f.select('worker', 'العامل', {
-              for (final w in rows(s.data['others']))
-                w['id']: "${w['name']} • ${w['code']}",
-            }),
-          ],
-          (f) => f.v,
-        ),
-      ),
   ]),
   section('التقارير والكشوفات', image: 'clipboard'),
   panel([

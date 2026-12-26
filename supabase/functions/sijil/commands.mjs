@@ -26,7 +26,7 @@ export const blank = () => ({
 });
 export function scope(db, user, project) {
   const allowed = db.projects.filter(
-    (p) => !user.worker || p.members.includes(user.worker),
+    (p) => (!user.worker || p.members.includes(user.worker)) && (!user.supervisor || user.sites?.includes(p.id)),
   );
   const p =
     allowed.find((p) => p.id === project) ?? (!project ? allowed[0] : null);

@@ -1,3 +1,4 @@
+import {accountChange, owner, shareLogin, provision} from "./accounts.mjs";
 import { createHash, randomBytes } from "node:crypto";
 import { apply, scope } from "./commands.mjs";
 import { view } from "./view.mjs";
@@ -35,6 +36,7 @@ export async function serve(store, q) {
       u = await store.find(name);
     if (!u || u.disabled || u.locked > Date.now()) return { error: wrong };
     const fail = async () => {
+      u.attempts ??= 0;
       if (++u.attempts >= 5) {
         u.locked = Date.now() + 600000;
         u.attempts = 0;
@@ -72,7 +74,7 @@ export async function serve(store, q) {
         digest: hash(token),
         session: store.sessionId?.(token),
         expires: Date.now() + 8 * 3600000,
-        ...(q.remember === true && refreshToken ? { refresh: hash(refreshToken), renewableUntil: Date.now() + 30 * 86400000 } : {}),
+        ...(q.remember === true && refreshToken ? { refresh: hash(refreshToken), renewableUntil: Date.now() + 365 * 86400000 } : {}),
       },
     ];
     u.attempts = 0;
@@ -97,7 +99,7 @@ export async function serve(store, q) {
       digest: hash(tokens.token), session: store.sessionId?.(tokens.token),
       expires: Date.now() + 8 * 3600000,
       previousRefresh: digest, refresh: hash(tokens.refreshToken),
-      renewableUntil: Date.now() + 30 * 86400000,
+      renewableUntil: Date.now() + 365 * 86400000,
     });
     await store.save(u);
     return { token: tokens.token, refreshToken: tokens.refreshToken, username: u.name };
@@ -116,12 +118,14 @@ export async function serve(store, q) {
     if (op === "changePassword") {
       check(a.next?.length >= 10 && (await store.verify(u, a.password)), wrong);
       await store.password(u, a.next);
+      delete u.secretRef;
       u.sessions = [];
     } else u.sessions = u.sessions.filter((s) => s.digest !== hash(q.token));
     await store.save(u);
     return {};
   }
   if (op === "pushVerify") {
+    owner(u);
     check(!u.worker && store.device, "للمدير فقط");
     return { validatePush: true };
   }
@@ -135,6 +139,11 @@ export async function serve(store, q) {
   }
   const db = await store.load(u.org);
   if (op === "version") return { version: db.version };
+  if (op === "shareLogin") return shareLogin(store,u,q,db);
+  if (u.supervisor) {
+    check(!["assign","createProject","archiveProject","settings"].includes(op),"للمدير الأساسي فقط");
+    scope(db,u,q.project);
+  }
   if (["read", "getMyStatement", "getContractSummary", "pdf"].includes(op)) {
     check(!u.worker || op !== "getContractSummary");
     let data;
@@ -168,11 +177,23 @@ export async function serve(store, q) {
         pdf: await report(data, u.worker ?? a.worker, a.compact === true),
       };
     }
-    if (!u.worker && data.workers) {
+    data.supervisor=!!u.supervisor;
+    data.display=u.display;
+    data.photo=u.photo;
+    if(u.worker && data.workers?.length) data.workers[0].photo=u.photo;
+    if (!u.worker && (data.workers || store.protect)) {
       const accounts = await store.accounts(u.org);
-      for (const w of data.workers) {
+      if(store.protect) data.others=[];
+      if(!u.supervisor) data.supervisors=accounts.filter(x=>x.supervisor).map(x=>({
+        name:x.display,username:x.name,phone:x.phone,disabled:x.disabled,sites:x.sites,
+        shareable:!!x.secretRef,photo:x.photo
+      }));
+      for (const w of data.workers??[]) {
         const x = accounts.find((e) => e.worker === w.id);
         w.access = status(x);
+        w.photo=x?.photo;
+        if(u.supervisor) continue;
+        w.shareable=!!x?.secretRef;
         w.username = x?.name;
         w.issued = x?.issued;
       }
@@ -227,10 +248,19 @@ export async function serve(store, q) {
     );
     return previous.result;
   }
+  if (["portrait","newSupervisor","issueWorker","setAccess"].includes(op)) {
+    check(db.version===q.version,"تغيّرت البيانات، حدّث وحاول مجدداً");
+    const {p}=scope(db,u,q.project);
+    check(p?.id===q.project || (!p&&!q.project));
+    const result=await accountChange(store,u,q,db);
+    await store.commit(db,u,key,{fingerprint,result});
+    return result;
+  }
   if (
     ["createWorkerAccess", "reissueActivation", "disableAccess"].includes(op)
   ) {
-    check(!u.worker && db.version === q.version);
+    owner(u);
+    check(db.version === q.version);
     const { p } = scope(db, u, q.project);
     const w = db.workers.find(
       (w) => w.id === a.worker && p.members.includes(w.id),
@@ -256,6 +286,7 @@ export async function serve(store, q) {
       x = await store.create(name, w.id, u.org);
     } else
       check(op !== "createWorkerAccess", "الدخول موجود، استخدم إعادة الإصدار");
+    delete x.secretRef;
     const temporary = secret(),
       until = Date.now() + num(a.hours ?? 24, 1, 168) * 3600000;
     Object.assign(x, {
@@ -282,8 +313,12 @@ export async function serve(store, q) {
     await store.commit(db, u, key, { fingerprint, result });
     return x.disabled ? result : { ...result, temporary };
   }
+  if(store.protect) check(op!=="assign","لكل موقع فريق مستقل");
   const result = apply(db, u, q);
   await store.commit(db, u, key, { fingerprint, result });
+  // Insert after the worker FK exists, still inside the same Postgres transaction.
+  if(op==="createWorker" && store.protect)
+    await provision(store,u.org,db.workers.find(w=>w.id===result.worker));
   return result;
 }
 export function failure(e) {

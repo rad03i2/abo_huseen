@@ -1,10 +1,11 @@
 import { check } from "./rules.mjs";
 const cap = (v) => Number.isSafeInteger(Number(v)) && Number(v)>0 ? Number(v) : 9007199254740991;
 const fmt = (v) => new Intl.NumberFormat("ar-IQ").format(Math.abs(Number(v)||0));
-const eligible = (sql,o,p) => sql`select m.uid, m.worker, coalesce(w.body->>'name',p.body->>'owner','المدير') as name, w.body->>'code' as code
+const eligible = (sql,o,p) => sql`select m.uid, m.worker, m.security_state ? 'supervisor' as supervisor, m.security_state->>'photo' as photo, coalesce(w.body->>'name',m.security_state->>'display',p.body->>'owner','المدير') as name, w.body->>'code' as code
  from sijil.memberships m join sijil.projects p on p.org=m.org and p.id=${p}
  left join sijil.workers w on w.org=m.org and w.id=m.worker
  where m.org=${o} and not m.disabled and not(m.security_state ? 'activation')
+ and (not (m.security_state ? 'supervisor') or (m.security_state->'sites') ? p.id::text)
  and (m.worker is null or (coalesce(w.body->>'archived','false')<>'true' and exists(select 1 from sijil.assignments a where a.org=m.org and a.project=p.id and a.worker=m.worker)))`;
 async function invalidate(sql,uids){
  if(uids.length) await sql`insert into public.sijil_changes(recipient) select unnest(${uids}::uuid[]) on conflict(recipient) do update set nonce=gen_random_uuid()`;
@@ -48,11 +49,18 @@ export async function communicate(sql,u,q){
  }
  const [count]=await sql`select count(*)::int as n from sijil.inbox where org=${u.org} and project=${p} and recipient=${u.uid} and read_at is null`;
  const [chat]=await sql`select count(*)::int as n from sijil.chat_messages where org=${u.org} and project=${p} and sender<>${u.uid} and seq>coalesce((select last_seq from sijil.chat_reads where org=${u.org} and project=${p} and recipient=${u.uid}),0)`;
- const messages=a.summary===true?[]:await sql`select seq::float8 as seq,name,code,worker as id,worker is null as manager,sender=${u.uid} as mine,message,created::text
+ const messages=a.summary===true?[]:await sql`select seq::float8 as seq,name,code,worker as id,worker is null as manager,sender,sender=${u.uid} as mine,message,created::text
  from sijil.chat_messages where org=${u.org} and project=${p} and seq<${cap(a.beforeMessage)} order by seq desc limit 60`;
  const notices=await sql`select seq::float8 as seq,kind,title,body,created::text,read_at is not null as read
  from sijil.inbox where org=${u.org} and project=${p} and recipient=${u.uid} and seq<${cap(a.beforeNotice)} order by seq desc limit 60`;
- return {project:p,username:u.name,unread:count.n,chatUnread:chat.n,messages,notices,memberCount:members.length};
+ const photos={};
+ for(const msg of messages){
+   const member=members.find(m=>m.uid===msg.sender);
+   if(member?.supervisor)msg.supervisor=true;
+   if(member?.photo){msg.portraitKey=member.uid;photos[member.uid]=member.photo;}
+   delete msg.sender;
+ }
+ return {photos,project:p,username:u.name,unread:count.n,chatUnread:chat.n,messages,notices,memberCount:members.length};
 }
 export async function publishNotices(sql,db,u,delta){
  const event=delta.audit.at(-1);if(!event?.project)return;
