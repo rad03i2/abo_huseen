@@ -1,7 +1,7 @@
 name: Sijil Supabase Android
 on:
   push:
-    branches: [sijil-cloud-android, fix/reliable-android-updates]
+    branches: [sijil-cloud-android, fix/reliable-android-updates, feature/site-accounts]
     paths-ignore: ["**/*.md"]
   workflow_dispatch:
 permissions:
@@ -122,7 +122,7 @@ jobs:
           for dir in packages/data apps/manager apps/worker; do
             (cd "$dir" && flutter test --no-pub -r expanded) || status=1
           done
-          (cd apps/manager && flutter test --no-pub -r expanded --dart-define=APP_MODE=SUPABASE test/notification_test.dart test/updates_test.dart) || status=1
+          (cd apps/manager && flutter test --no-pub -r expanded --dart-define=APP_MODE=SUPABASE test/notification_test.dart test/updates_test.dart test/site_accounts_test.dart) || status=1
           exit "$status"
 
   startup:
@@ -190,4 +190,4 @@ jobs:
           fi
           grep -Fx "version: $version" apps/worker/pubspec.yaml
           python3 tools/update_manifest.py "$tag" dist > dist/sijil-update.json
-          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk dist/sijil-update.json --target "$GITHUB_SHA" --title "Sijil $version" --notes "تحسين تحديث التطبيق واستئناف التنزيل والتحقق من الملف، مع تصميم جديد لصفحة المزيد ومؤشر التنزيل. ثبّت ملف تطبيقك فوق النسخة الحالية دون حذفها." --latest
+          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk dist/sijil-update.json --target "$GITHUB_SHA" --title "Sijil $version" --notes "إدارة المشرفين وحسابات العمال ومواقع العمل والصور الشخصية، مع مشاركة بيانات الدخول وملف التطبيق. ثبّت ملف تطبيقك فوق النسخة الحالية دون حذفها." --latest
