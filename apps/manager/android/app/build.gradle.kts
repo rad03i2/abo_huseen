@@ -67,6 +67,7 @@ flutter {
 
 
 dependencies {
+    implementation("com.google.zxing:core:3.5.3")
     implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
     implementation("com.google.firebase:firebase-messaging")
 }

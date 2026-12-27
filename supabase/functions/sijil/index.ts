@@ -91,6 +91,15 @@ const tables: Record<string, string> = {
 const response = (data: unknown) =>
   Response.json(data, { headers: { "Cache-Control": "no-store" } });
 Deno.serve(async (request) => {
+  // Fragment stays on the device. A GET or preview never consumes an invitation.
+  if (["GET", "HEAD"].includes(request.method) &&
+      ["/sijil/open", "/functions/v1/sijil/open"].includes(new URL(request.url).pathname)) {
+    return new Response(null, { status: 302, headers: {
+      "Location": "sijil-worker://login/",
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+    } });
+  }
   if (request.method !== "POST") return new Response(null, { status: 405 });
   let provisioned: string | undefined;
   let notify = false;

@@ -196,6 +196,14 @@ List<Widget> accessControls(
           builder: (_) => _ShareAccess(s, u, target, worker),
         ),
       ),
+    if (worker && !disabled && u['shareable'] == true)
+      OutlinedButton.icon(
+        icon: const Icon(Icons.qr_code_rounded),
+        label: const Text('عرض باركود الدخول'),
+        onPressed: clicked(
+          () => showDialog<void>(context: c, builder: (_) => _WorkerQr(s, u)),
+        ),
+      ),
     if (worker && !disabled)
       link(
         exists ? 'إنشاء كلمة مرور جديدة' : 'إنشاء بيانات الدخول',
@@ -271,22 +279,24 @@ class _ShareAccessState extends State<_ShareAccess> {
       if (!mounted || epoch != s.generation || project != s.project['id'])
         return;
       final data = await s.call({
-        'action': 'shareLogin',
+        'action': widget.worker ? 'workerInvite' : 'shareLogin',
         'project': project,
-        'args': widget.target,
+        'args': {...widget.target, if (widget.worker) 'qr': false},
       });
       if (!mounted || epoch != s.generation || project != s.project['id'])
         return;
       if (whatsappNumber(data['phone']) != phone ||
           data['username'] != widget.user['username'])
         throw 'تغيّرت بيانات المستلم. حدّث الملف وحاول مجدداً.';
-      final text =
-          'هلا ${widget.user["name"]}، هذه بيانات دخولك لتطبيق سِجلّ $role\nاسم المستخدم  ${data["username"]}\nكلمة المرور  ${data["password"]}\nاحتفظ بها لنفسك.';
+      final text = widget.worker
+          ? invitationText(widget.user['name'], data, attach: attach)
+          : 'هلا ${widget.user["name"]}، هذه بيانات دخولك لتطبيق سِجلّ $role\nاسم المستخدم  ${data["username"]}\nكلمة المرور  ${data["password"]}\nاحتفظ بها لنفسك.';
       await runtime.invokeMethod('shareLogin', {
         'pkg': pkg,
         'number': phone,
         'text': text,
         'attach': attach,
+        'copyCaption': attach && widget.worker,
       });
       if (mounted) Navigator.pop(context);
     } catch (e) {
@@ -294,7 +304,7 @@ class _ShareAccessState extends State<_ShareAccess> {
         setState(
           () => error = e is String
               ? e
-              : 'تعذّرت المشاركة. تحقق من اتصالك أو شارك النص وحده.',
+              : 'تعذّرت المشاركة. تحقق من اتصالك وحاول مجدداً.',
         );
     } finally {
       if (attach) _events.setMethodCallHandler(null);
@@ -330,11 +340,28 @@ class _ShareAccessState extends State<_ShareAccess> {
               small,
               sub(label),
             ] else ...[
-              button(
-                'مشاركة مع تطبيق ${widget.worker ? "العامل" : "المدير"}',
-                () => send(true),
-              ),
-              link('مشاركة النص فقط', () => send(false)),
+              if (widget.worker) ...[
+                button('البيانات ورابطا الدخول والتنزيل', () => send(false)),
+                small,
+                sub(
+                  'رسالة واحدة. رابط الدخول لمرة واحدة خلال 30 دقيقة، وإصدار رابط جديد يلغي السابق.',
+                ),
+                const Divider(height: 32),
+                strong('إرفاق ملف التطبيق'),
+                small,
+                sub(
+                  'سننسخ بيانات الدخول والرابط إلى الحافظة. إذا ترك واتساب الشرح فارغاً، الصقها في «إضافة شرح توضيحي» قبل الإرسال.',
+                ),
+                small,
+                button(
+                  'نسخ الشرح ومشاركة ملف APK',
+                  () => send(true),
+                  outline: true,
+                ),
+              ] else ...[
+                button('مشاركة مع تطبيق المدير', () => send(true)),
+                link('مشاركة النص فقط', () => send(false)),
+              ],
               link('إلغاء', () => Navigator.pop(c)),
             ],
           ],

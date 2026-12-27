@@ -1,7 +1,7 @@
 name: Sijil Supabase Android
 on:
   push:
-    branches: [sijil-cloud-android, fix/reliable-android-updates, feature/site-accounts]
+    branches: [sijil-cloud-android, fix/reliable-android-updates, feature/site-accounts, feature/worker-qr]
     paths-ignore: ["**/*.md"]
   workflow_dispatch:
 permissions:
@@ -123,6 +123,7 @@ jobs:
             (cd "$dir" && flutter test --no-pub -r expanded) || status=1
           done
           (cd apps/manager && flutter test --no-pub -r expanded --dart-define=APP_MODE=SUPABASE test/notification_test.dart test/updates_test.dart test/site_accounts_test.dart) || status=1
+          (cd apps/worker && flutter test --no-pub -r expanded --dart-define=APP_MODE=SUPABASE test/invite_test.dart) || status=1
           exit "$status"
 
   startup:
@@ -190,4 +191,4 @@ jobs:
           fi
           grep -Fx "version: $version" apps/worker/pubspec.yaml
           python3 tools/update_manifest.py "$tag" dist > dist/sijil-update.json
-          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk dist/sijil-update.json --target "$GITHUB_SHA" --title "Sijil $version" --notes "إدارة المشرفين وحسابات العمال ومواقع العمل والصور الشخصية، مع مشاركة بيانات الدخول وملف التطبيق. ثبّت ملف تطبيقك فوق النسخة الحالية دون حذفها." --latest
+          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk dist/sijil-update.json --target "$GITHUB_SHA" --title "Sijil $version" --notes "الدخول السريع للعامل برابط أو باركود لمرة واحدة، وقراءة الباركود بالكاميرا أو من صورة. مشاركة بيانات الدخول مع رابط تنزيل أو مع ملف التطبيق ولصق الشرح عند الحاجة. ثبّت ملف تطبيقك فوق النسخة الحالية دون حذفها." --latest

@@ -95,6 +95,66 @@ open class SijilActivity : FlutterActivity() {
         return android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP)
     }
 
+    private var inviteChannel: MethodChannel? = null
+    private var pendingLink: String? = null
+    private fun receiveLink(source: Intent?) {
+        if (packageName != "iq.sijil.worker" || source?.action != Intent.ACTION_VIEW) return
+        val link = source.dataString?.takeIf { it.length <= 256 } ?: return
+        source.data = null
+        pendingLink = link
+        inviteChannel?.invokeMethod("available", null)
+    }
+    override fun onNewIntent(intent: Intent) {
+        receiveLink(intent)
+        super.onNewIntent(intent)
+    }
+    private fun scan(camera: Boolean, result: MethodChannel.Result) {
+        require(packageName == "iq.sijil.worker" && picking == null)
+        val scanner = if (camera) Intent("com.google.zxing.client.android.SCAN").apply {
+            setClassName(packageName, "com.journeyapps.barcodescanner.CaptureActivity")
+            putExtra("SCAN_FORMATS", "QR_CODE")
+            putExtra("PROMPT_MESSAGE", "وجّه الكاميرا نحو باركود دخول العامل")
+            putExtra("BEEP_ENABLED", false)
+            putExtra("ORIENTATION_LOCKED", false)
+        } else Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            type = "image/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        picking = result
+        try { startActivityForResult(scanner, if (camera) 827 else 828) }
+        catch (e: Exception) { picking = null; throw e }
+    }
+
+    private fun copyCaption(text: String) {
+        val clipboard = requireNotNull(getSystemService(ClipboardManager::class.java))
+        val label = "sijil-" + UUID.randomUUID()
+        val clip = ClipData.newPlainText(label, text)
+        if (android.os.Build.VERSION.SDK_INT >= 24) {
+            clip.description.extras = android.os.PersistableBundle().apply {
+                putBoolean("android.content.extra.IS_SENSITIVE", true)
+            }
+        }
+        clipboard.setPrimaryClip(clip)
+        // Android limits clipboard access to the foreground app. Only remove our own item.
+        captionLabel = label
+        captionUntil = android.os.SystemClock.elapsedRealtime() + 120000L
+        window.decorView.postDelayed({ clearCaption() }, 120100L)
+    }
+    private var captionLabel: String? = null
+    private var captionUntil = 0L
+    private fun clearCaption() {
+        val label = captionLabel ?: return
+        if (!hasWindowFocus() || android.os.SystemClock.elapsedRealtime() < captionUntil) return
+        runCatching {
+            val clipboard = requireNotNull(getSystemService(ClipboardManager::class.java))
+            if (clipboard.primaryClipDescription?.label == label) {
+                if (android.os.Build.VERSION.SDK_INT >= 28) clipboard.clearPrimaryClip()
+                else clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
+            }
+            captionLabel = null
+        }
+    }
+
     private fun shareLogin(args:Map<*,*>){
         require(packageName=="iq.sijil.manager")
         val number=args["number"] as String
@@ -102,7 +162,15 @@ open class SijilActivity : FlutterActivity() {
         val intent=Intent(Intent.ACTION_SEND).apply{
             type="text/plain"
             putExtra(Intent.EXTRA_TEXT,args["text"] as String)
-            if(args["attach"]==true){
+            val png = args["png"] as? ByteArray
+            if (png != null) {
+                val uri = InviteProvider.grant(this@SijilActivity, png)
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newUri(contentResolver, "sijil-qr", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } else if(args["attach"]==true){
+                if (args["copyCaption"] == true) copyCaption(args["text"] as String)
                 val name=updateName(args["pkg"] as String)
                 val uri=Uri.parse("content://$packageName.updates/$name")
                 type="application/vnd.android.package-archive"
@@ -141,6 +209,7 @@ open class SijilActivity : FlutterActivity() {
     }
     override fun onPause(){SijilRuntime.visible=false;effects?.stopTouch();super.onPause()}
     override fun onWindowFocusChanged(hasFocus:Boolean){
+        if (hasFocus) clearCaption()
         super.onWindowFocusChanged(hasFocus)
         mutePlatformClick()
         if(!hasFocus)effects?.stopTouch()
@@ -161,6 +230,20 @@ open class SijilActivity : FlutterActivity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
+        if (requestCode == 827 || requestCode == 828) {
+            val reply = picking ?: return
+            picking = null
+            val uri = data?.data
+            when {
+                data?.getBooleanExtra("MISSING_CAMERA_PERMISSION", false) == true ->
+                    reply.error("camera", "اسمح بالكاميرا أو اختر صورة", null)
+                resultCode != RESULT_OK -> reply.success(null)
+                requestCode == 827 -> reply.success(data?.getStringExtra("SCAN_RESULT") ?: "")
+                uri == null -> reply.success(null)
+                else -> background(reply) { InviteProvider.decode(applicationContext, uri) }
+            }
+            return
+        }
         if(requestCode==825||requestCode==826){
             val reply=picking?:return
             picking=null
@@ -248,6 +331,19 @@ open class SijilActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        if (packageName == "iq.sijil.worker") {
+            receiveLink(intent)
+            inviteChannel = MethodChannel(engine.dartExecutor.binaryMessenger, "iq.sijil/invite").apply {
+                setMethodCallHandler { call, result ->
+                    if (call.method != "take") result.notImplemented()
+                    else {
+                        val value = pendingLink
+                        pendingLink = null
+                        result.success(value)
+                    }
+                }
+            }
+        }
         progressChannel=MethodChannel(engine.dartExecutor.binaryMessenger,"iq.sijil/update_progress")
         effects=runCatching{SijilEffects(this)}.getOrNull()
         mutePlatformClick()
@@ -256,6 +352,8 @@ open class SijilActivity : FlutterActivity() {
         MethodChannel(engine.dartExecutor.binaryMessenger,"iq.sijil/runtime").setMethodCallHandler { call,result ->
           try {
             when(call.method){
+              "invitePng" -> background(result) { InviteProvider.png(call.arguments as String) }
+              "scanInvite" -> scan(call.arguments == "camera", result)
               "pickPhone","pickPhoto"->pick(call.method=="pickPhoto",result)
               "shareLogin"->{shareLogin(call.arguments as Map<*,*>);result.success(null)}
               "prepareShare"->{

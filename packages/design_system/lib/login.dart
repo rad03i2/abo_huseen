@@ -14,8 +14,88 @@ class _Login extends State<Login> {
       again = TextEditingController();
   bool hidden = true, busy = false, activating = false;
   String error = '';
+  bool get acceptsInvite => !demo && !widget.s.manager;
+  @override
+  void initState() {
+    super.initState();
+    if (acceptsInvite) {
+      _inviteChannel.setMethodCallHandler((call) async {
+        if (call.method == 'available') await takeLink();
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) => takeLink());
+    }
+  }
+
+  Future<void> takeLink() async {
+    if (!mounted || busy || widget.s.active) return;
+    try {
+      final link = await _inviteChannel.invokeMethod<String>('take');
+      if (link != null && mounted) await useInvite(link);
+    } on MissingPluginException {
+      // Other platforms still support password login.
+    } on PlatformException {
+      if (mounted) setState(() => error = 'جرّب لصق الرابط من زر الباركود');
+    }
+  }
+
+  Future<void> scan() async {
+    if (busy) return;
+    final source = await _scanSource(context);
+    if (!mounted || source == null || busy) return;
+    try {
+      final link = source == 'paste'
+          ? (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? ''
+          : await runtime.invokeMethod<String>('scanInvite', source);
+      if (!mounted || link == null) return;
+      if (source == 'paste') {
+        final links = link
+            .split(RegExp(r'\s+'))
+            .where((part) => workerCode(part) != null);
+        await useInvite(links.length == 1 ? links.single : '');
+      } else {
+        await useInvite(link);
+      }
+    } catch (_) {
+      if (mounted)
+        setState(
+          () => error = source == 'camera'
+              ? 'اسمح للكاميرا بالعمل أو اختر صورة من الاستديو.'
+              : 'لم نتمكن من قراءة الباركود. اختر صورة واضحة وكاملة.',
+        );
+    }
+  }
+
+  Future<void> useInvite(String value) async {
+    if (busy || widget.s.active) return;
+    final code = workerCode(value);
+    if (code == null) {
+      setState(() => error = 'هذا ليس باركود دخول العامل أو رابطاً صالحاً.');
+      return;
+    }
+    setState(() {
+      busy = true;
+      error = '';
+    });
+    try {
+      if (!await confirm(
+            context,
+            'دخول سريع للعامل',
+            'تابع فقط إذا استلمت الدعوة من مديرك وكانت مخصّصة لك.',
+            ok: 'دخول',
+          ) ||
+          !mounted)
+        return;
+      await widget.s.loginInvite(code);
+    } catch (e) {
+      error = e is String ? e : disconnected;
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   @override
   void dispose() {
+    if (acceptsInvite) _inviteChannel.setMethodCallHandler(null);
     for (final x in [name, password, next, again]) {
       x.dispose();
     }
@@ -111,6 +191,14 @@ class _Login extends State<Login> {
                           : 'تسجيل الدخول',
                       busy ? null : submit,
                     ),
+                    if (acceptsInvite && !activating) ...[
+                      small,
+                      OutlinedButton.icon(
+                        onPressed: clicked(busy ? null : scan),
+                        icon: const Icon(Icons.qr_code_scanner_rounded),
+                        label: const Text('تسجيل الدخول بالباركود'),
+                      ),
+                    ],
                     link(
                       'أحتاج مساعدة',
                       () => confirm(

@@ -18,6 +18,7 @@ part 'login.dart';
 part 'updates.dart';
 part 'communication.dart';
 part 'accounts.dart';
+part 'invitations.dart';
 
 const bg = Color(0xfff4f7f8),
     ink = Color(0xff151619),

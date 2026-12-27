@@ -58,10 +58,10 @@ for role in manager worker; do
       digest=36bdd2c52431a9449aa407beddc3d67129d4152eefbea6ec21e99b9c8902fa7c
     fi
   else
-    previous=v1.4.5-build12
-    digest=ce110e76771652c5c946cebd233ea6b932a55545818e8d23635bcebfb81d0d11
+    previous=v1.5.0-build13
+    digest=3261e7c418b31ef942d739f4592b3671ee1add87a6a5820cfec490a337d40968
     if [[ "$role" == manager ]]; then
-      digest=a871721be0447e1d2b53dae7b001dbedcded85c1e08d9b9e395ee8dd8d1b8a4b
+      digest=8440319de17d91e0d22c4d8fd6c1902e02af8d89018905c699a4dc462145555d
     fi
   fi
   curl -fsSL --retry 3 --max-time 105 "https://github.com/rad03i2/abo_huseen/releases/download/$previous/sijil-$role.apk" -o "$old"
@@ -118,4 +118,22 @@ for role in manager worker; do
       adb shell pidof "$package" >/dev/null
     fi
   done
+  if [[ "$role" == worker ]]; then
+    # Synthetic fragment. Verify the signed app routes it to confirmation, never redeem it.
+    for launch in warm cold; do
+      if [[ "$launch" == cold ]]; then adb shell am force-stop "$package"; fi
+      adb shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "sijil-worker://login/#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" -p "$package"
+      ready=false
+      for attempt in {1..8}; do
+        sleep 2
+        if timeout 18 adb shell uiautomator dump /sdcard/sijil.xml >/dev/null &&
+          adb exec-out cat /sdcard/sijil.xml | grep -F "دخول سريع للعامل" >/dev/null; then
+          ready=true
+          break
+        fi
+      done
+      [[ "$ready" == true ]] || exit 1
+      echo "Android API $api: worker $launch invitation reached confirmation"
+    done
+  fi
 done

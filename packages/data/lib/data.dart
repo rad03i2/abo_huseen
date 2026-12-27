@@ -355,6 +355,24 @@ class Session extends ChangeNotifier {
       'remember': vault != null,
       'args': {'username': name, 'password': password, 'next': next},
     });
+    return _finishLogin(r);
+  }
+
+  Future<void> loginInvite(String code) async {
+    if (manager || active || !RegExp(r'^[a-f0-9]{48}$').hasMatch(code)) {
+      throw 'رمز دخول العامل غير صالح';
+    }
+    final result = await call({
+      'role': 'worker',
+      'action': 'loginInvite',
+      'remember': vault != null,
+      'args': {'code': code},
+    });
+    if (result['token'] == null || result['username'] == null) throw disconnected;
+    await _finishLogin(result);
+  }
+
+  Future<bool> _finishLogin(RowData r) async {
     if (r['activate'] == true) return false;
     refreshToken=r.remove('refreshToken') as String?;
     auth = r;
