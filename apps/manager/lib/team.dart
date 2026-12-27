@@ -10,6 +10,7 @@ List<Widget> teamPage(
 ) {
   final term = searchKey(search.text);
   final list = s.workers.where((w) {
+    final int balance = w['totalBalance'] ?? w['balance'];
     if ((filter == 5) != (w['archived'] == true) ||
         !searchKey("${w['name']} ${w['code']} ${w['phone']}").contains(term))
       return false;
@@ -17,8 +18,8 @@ List<Widget> teamPage(
     return switch (filter) {
       1 => registered,
       2 => !registered,
-      3 => w['balance'] > 0,
-      4 => w['balance'] < 0,
+      3 => balance > 0,
+      4 => balance < 0,
       _ => true,
     };
   }).toList();
@@ -62,12 +63,12 @@ List<Widget> teamPage(
     ),
     small,
     if (list.isEmpty) empty('لا يوجد عامل مطابق'),
-    for (final w in list) person(c, s, w),
+    for (final w in list) person(c, s, w, current: true),
   ];
 }
 
-Widget person(BuildContext c, Session s, RowData w) {
-  final int b = w['balance'];
+Widget person(BuildContext c, Session s, RowData w, {bool current = false}) {
+  final int b = current ? w['totalBalance'] ?? w['balance'] : w['balance'];
   final color = b < 0 ? amber : green;
   return Padding(
     padding: const EdgeInsets.only(bottom: 8),
@@ -92,7 +93,7 @@ Widget person(BuildContext c, Session s, RowData w) {
                 child: Text(w['name'], style: font(16, FontWeight.w700)),
               ),
               const SizedBox(width: 6),
-              Flexible(
+              Expanded(
                 flex: 5,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
@@ -194,6 +195,10 @@ Widget _workerOverview(BuildContext c, Session s, RowData w) {
                   ? 'الحساب متوازن'
                   : 'باقي له',
               style: font(15, FontWeight.w600, light),
+            ),
+            Text(
+              'لغاية ${isolate(dateDisplay(s.to))}',
+              style: font(12, FontWeight.w500, light),
             ),
             if (w['pending'] > 0) badge('أجر غير مكتمل', amber),
           ],
@@ -370,6 +375,7 @@ void profile(BuildContext c, Session s, String id, [int tab = 0]) {
     final w = find(s.workers, id);
     if (w == null)
       return [empty('لم يعد هذا العامل متاحاً في المشروع المختار')];
+    final day = s.savedDay(id, s.today) ?? w['day'];
     return [
       _workerOverview(x, s, w),
       if (s.pendingWork.any(
@@ -416,12 +422,12 @@ void profile(BuildContext c, Session s, String id, [int tab = 0]) {
         section(
           'سجل اليوميات',
           action: badge(
-            w['day'] == null
+            day == null
                 ? 'اليوم غير مسجّل'
-                : dayState(w['day']?['state']) == 'يومية سابقة'
+                : dayState(day?['state']) == 'يومية سابقة'
                 ? 'اليوم مسجّل'
-                : "اليوم ${dayState(w['day']?['state'])}",
-            w['day'] == null ? amber : teal,
+                : "اليوم ${dayState(day?['state'])}",
+            day == null ? amber : teal,
           ),
         ),
         if (!rows(w['history']).any((e) => e['kind'] == 'attendance'))

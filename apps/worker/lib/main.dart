@@ -19,6 +19,7 @@ class _WorkerHome extends State<WorkerHome> {
   RowData get homeWorker => rows(s.homeData['workers']).firstOrNull ?? w;
   int tab = 0, filter = 0, cashTab = 3;
   bool monthly = false;
+  String? localDay;
   bool enabled(String k) => k != 'leave' && s.project['options'].contains(k);
   void go(int i) {
     setState(() => tab = i);
@@ -28,6 +29,11 @@ class _WorkerHome extends State<WorkerHome> {
 
   void range(String d) {
     final start = monthly ? month(d) : saturday(d);
+    if (s.offline) {
+      setState(() => localDay = d);
+      return;
+    }
+    localDay = null;
     unawaited(
       s
           .refresh(
@@ -35,7 +41,12 @@ class _WorkerHome extends State<WorkerHome> {
             end: monthly ? shift(month(start, 1), -1) : shift(start, 6),
           )
           .catchError((_) {
-            if (mounted) message(context, 'تعذر تحديث اليومية، حاول مجدداً');
+            if (!mounted) return;
+            if (s.offline) {
+              setState(() => localDay = d);
+              return;
+            }
+            message(context, 'تعذر تحديث اليومية، حاول مجدداً');
           }),
     );
   }
@@ -209,7 +220,52 @@ class _WorkerHome extends State<WorkerHome> {
   }
 
   List<Widget> calendar(BuildContext c) {
-    final days = rows(w['history']).where((e) => e['kind'] == 'attendance');
+    final anchor = localDay;
+    final start = anchor == null
+        ? s.from
+        : (monthly ? month(anchor) : saturday(anchor));
+    final end = anchor == null
+        ? s.to
+        : (monthly ? shift(month(start, 1), -1) : shift(start, 6));
+    final saved = <String, RowData>{};
+    final known = <String>{};
+    final dates = between(start, end);
+    // A missing row outside a cached range is unknown, not an absence.
+    for (final report in [if (anchor != null) s.homeData, s.data]) {
+      if (report['project']?['id'] != s.project['id']) continue;
+      final person = rows(report['workers']).firstOrNull;
+      if (person == null || person['id'] != w['id']) continue;
+      final history = rows(person['history']);
+      final limited = (person['count'] ?? 0) > history.length;
+      for (final d in dates) {
+        if (d.compareTo(report['from']) < 0 || d.compareTo(report['to']) > 0)
+          continue;
+        if (limited &&
+            (history.isEmpty || d.compareTo(history.last['date']) <= 0))
+          continue;
+        known.add(d);
+        saved.remove(d);
+      }
+      for (final e in history) {
+        if (e['kind'] == 'attendance' && dates.contains(e['date']))
+          saved[e['date']] = e;
+      }
+      final today = person['day'];
+      if (today != null && dates.contains(today['date']))
+        saved[today['date']] = today;
+    }
+    final summary = anchor == null
+        ? w
+        : <String, dynamic>{
+            'present': saved.values
+                .where((e) => (e['minutes'] ?? 0) > 0)
+                .length,
+            'equivalent': saved.values.fold<double>(
+              0,
+              (a, e) =>
+                  a + (e['minutes'] ?? 0) / (e['terms']?['standard'] ?? 480),
+            ),
+          };
     return [
       title('يومياتي'),
       choices(['أسبوعي', 'شهري'], monthly ? 1 : 0, (i) {
@@ -217,8 +273,8 @@ class _WorkerHome extends State<WorkerHome> {
         range(s.today);
       }),
       pair(
-        link('السابق', () => range(shift(s.from, -1))),
-        link('التالي', () => range(shift(s.to, 1))),
+        link('السابق', () => range(shift(start, -1))),
+        link('التالي', () => range(shift(end, 1))),
       ),
       choices(
         ['الكل', 'حضور', 'إضافي', 'غياب', 'غير مسجّل'],
@@ -226,18 +282,19 @@ class _WorkerHome extends State<WorkerHome> {
         (i) => setState(() => filter = i),
       ),
       small,
-      daySummary(w),
+      if (anchor != null) sub('من اليوميات المحفوظة على الهاتف', teal),
+      daySummary(summary),
       gap,
-      for (final day in between(s.from, s.to))
+      for (final day in dates)
         Builder(
           builder: (x) {
-            final e = days.where((r) => r['date'] == day).firstOrNull;
+            final e = saved[day];
             if (![
               true,
               (e?['minutes'] ?? 0) > 0,
               (e?['overtime'] ?? 0) > 0,
               e?['state'] == 'غياب',
-              e == null,
+              e == null && known.contains(day),
             ][filter])
               return const SizedBox.shrink();
             if (e != null) return movement(c, s, e, tap: () => openDay(c, e));
@@ -256,7 +313,11 @@ class _WorkerHome extends State<WorkerHome> {
                             dailyDate(day),
                             style: font(14, FontWeight.w500),
                           ),
-                          sub('غير مسجّل'),
+                          sub(
+                            known.contains(day)
+                                ? 'غير مسجّل'
+                                : 'لا توجد نسخة محلية لهذا اليوم',
+                          ),
                         ],
                       ),
                     ),

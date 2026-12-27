@@ -767,7 +767,7 @@ class Session extends ChangeNotifier {
     // period/project that is still loading, or flood the network.
     if (!active || _refreshInFlight > 0) return;
     try {
-      _rollDay();
+      if (!demo) _rollDay();
       await _drain();
       if (_disposed || !active || _paused || _refreshInFlight > 0) return;
       await refresh(useCache: false);

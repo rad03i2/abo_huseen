@@ -134,6 +134,7 @@ export function view(db, user, q = {}, full = false) {
       return {
         ...w,
         ...s,
+        totalBalance: to === now ? s.balance : sum(rows.filter(e => e.date <= now), e => e.amount),
         day,
         upcoming,
         assigned: allowed

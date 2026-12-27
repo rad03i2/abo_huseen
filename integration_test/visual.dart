@@ -35,6 +35,9 @@ void visual(bool manager, Widget Function(Session) app) {
       );
     }
     await fonts.load();
+    await (FontLoader(
+      'MaterialIcons',
+    )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
     for (final name in ['Regular', 'Filled']) {
       await (FontLoader(
             'packages/fluentui_system_icons/FluentSystemIcons-$name',
@@ -140,6 +143,11 @@ void visual(bool manager, Widget Function(Session) app) {
       await shot('statement');
       await tap('يومياتي');
       await shot('week');
+      s.offline = true;
+      await tap('شهري');
+      await shot('offline-month');
+      expect(find.text('من اليوميات المحفوظة على الهاتف'), findsOneWidget);
+      expect(find.text('التفاصيل'), findsWidgets);
     }
     await t.pumpWidget(const SizedBox());
   });

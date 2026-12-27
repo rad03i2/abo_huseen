@@ -345,6 +345,9 @@ test("100 workers and 10000 historical entries, bounded personal projection", ()
   const data = view(db, u);
   assert.equal(data.recent.length, 100);
   assert.equal(data.workers.length, 100);
+  const prior=view(db,u,{from:offset(day,-1),to:offset(day,-1)});
+  assert.equal(prior.workers[0].balance,0);
+  assert.equal(prior.workers[0].totalBalance,100);
   const single = view(db, { ...u, worker: p.members[42] });
   assert.equal(single.workers.length, 1);
   assert.equal(single.workers[0].balance, 100);
