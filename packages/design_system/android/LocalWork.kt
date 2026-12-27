@@ -10,6 +10,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.spec.SecretKeySpec
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
@@ -29,11 +31,22 @@ internal object LocalWork {
         val src = file(c, name)
         if (!src.baseFile.exists() && !File(src.baseFile.path + ".bak").exists()) return null
         val bytes = src.readFully()
-        require(bytes.size >= 28)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, SijilRuntime.workKey(), GCMParameterSpec(128, bytes, 0, 12))
-        cipher.updateAAD(name.toByteArray())
-        return String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8)
+        // Only the small, one-use file key passes through Android Keystore.
+        // The API 28 emulator failed a large direct Keystore round trip.
+        // Layout: wrap IV (12), wrapped AES-256 key (32+16), data IV (12), data+tag.
+        require(bytes.size >= 88)
+        val wrap = Cipher.getInstance("AES/GCM/NoPadding")
+        wrap.init(Cipher.DECRYPT_MODE, SijilRuntime.workKey(),
+            GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
+        val raw = wrap.doFinal(bytes.copyOfRange(12, 60))
+        try {
+            require(raw.size == 32)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(raw, "AES"),
+                GCMParameterSpec(128, bytes.copyOfRange(60, 72)))
+            cipher.updateAAD(name.toByteArray(Charsets.UTF_8))
+            return String(cipher.doFinal(bytes.copyOfRange(72, bytes.size)), Charsets.UTF_8)
+        } finally { raw.fill(0) }
     }
     @Synchronized fun clear(c: Context, owner: String) {
         file(c, address(owner)).delete()
@@ -43,20 +56,29 @@ internal object LocalWork {
     @Synchronized fun save(c: Context, owner: String, text: String, pending: Boolean) {
         val name = address(owner)
         val dst = file(c, name)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, SijilRuntime.workKey())
-        check(cipher.iv.size == 12)
-        cipher.updateAAD(name.toByteArray())
-        val encrypted = cipher.doFinal(text.toByteArray(Charsets.UTF_8))
-        val out = dst.startWrite()
+        val raw = ByteArray(32).also { SecureRandom().nextBytes(it) }
         try {
-            out.write(cipher.iv)
-            out.write(encrypted)
-            dst.finishWrite(out)
-        } catch (e: Exception) {
-            dst.failWrite(out)
-            throw e
-        }
+            val wrap = Cipher.getInstance("AES/GCM/NoPadding")
+            wrap.init(Cipher.ENCRYPT_MODE, SijilRuntime.workKey())
+            val sealed = wrap.doFinal(raw)
+            check(wrap.iv.size == 12 && sealed.size == 48)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(raw, "AES"), GCMParameterSpec(128, iv))
+            cipher.updateAAD(name.toByteArray(Charsets.UTF_8))
+            val encrypted = cipher.doFinal(text.toByteArray(Charsets.UTF_8))
+            val out = dst.startWrite()
+            try {
+                out.write(wrap.iv)
+                out.write(sealed)
+                out.write(iv)
+                out.write(encrypted)
+                dst.finishWrite(out)
+            } catch (e: Exception) {
+                dst.failWrite(out)
+                throw e
+            }
+        } finally { raw.fill(0) }
         // Keep the foreground journal authoritative even if the OS defers a job.
         runCatching {
             val scheduler = checkNotNull(c.getSystemService(JobScheduler::class.java))
