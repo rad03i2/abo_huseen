@@ -1,4 +1,4 @@
-import {accountChange, owner, shareLogin, provision} from "./accounts.mjs";
+import {accountChange, owner, target, shareLogin, provision} from "./accounts.mjs";
 import { createHash, randomBytes } from "node:crypto";
 import { apply, scope } from "./commands.mjs";
 import { view } from "./view.mjs";
@@ -27,10 +27,60 @@ async function loginTokens(store, user, password) {
   const result = await store.verify(user, password, true);
   return typeof result === "string" ? { token: result } : result ?? {};
 }
+async function startSession(store, q, u, token, refreshToken) {
+    u.sessions = [
+      ...(u.sessions ?? []).slice(-4),
+      {
+        digest: hash(token),
+        session: store.sessionId?.(token),
+        expires: Date.now() + 8 * 3600000,
+        ...(q.remember === true && refreshToken ? { refresh: hash(refreshToken), renewableUntil: Date.now() + 365 * 86400000 } : {}),
+      },
+    ];
+    u.attempts = 0;
+    await store.save(u);
+    return { token, username: u.name, ...(q.remember === true && refreshToken ? { refreshToken } : {}) };
+}
+
+async function issueInvite(store, u, q, db) {
+  owner(u);
+  const { worker, qr } = q.args;
+  check(worker && typeof qr === "boolean");
+  const account = target(db, u, q, await store.accounts(u.org));
+  const x = account && await store.find(account.name);
+  const w = db.workers.find(row => row.id === worker);
+  check(w && !w.archived && x && x.org === u.org && x.worker === worker &&
+    !x.disabled && !x.activation && x.secretRef && !x.supervisor,
+    "أنشئ بيانات دخول نشطة للعامل أولاً");
+  const code = randomBytes(24).toString("hex");
+  const until = Date.now() + 30 * 60000;
+  x[qr ? "qrInvite" : "linkInvite"] = { digest: hash(code), until };
+  await store.save(x);
+  return { code, until, username: x.name, phone: w.phone,
+    ...(qr ? {} : { password: await store.reveal(x) }) };
+}
+
+async function redeemInvite(store, q, code) {
+  const invalid = { error: "رمز الدخول غير صالح أو انتهت صلاحيته. اطلب رمزاً جديداً من المدير." };
+  if (q.role !== "worker" || typeof code !== "string" || !/^[a-f0-9]{48}$/.test(code))
+    return invalid;
+  const digest = hash(code);
+  const x = await store.invitee(digest);
+  if (!x?.worker || x.supervisor || x.disabled || x.activation || !x.secretRef ||
+      x.locked > Date.now()) return invalid;
+  const key = x.qrInvite?.digest === digest ? "qrInvite" : "linkInvite";
+  if (x[key]?.digest !== digest || !(x[key].until > Date.now())) return invalid;
+  const { token, refreshToken } = await loginTokens(store, x, await store.reveal(x));
+  if (!token) return invalid;
+  delete x[key];
+  return startSession(store, q, x, token, refreshToken);
+}
+
 export async function serve(store, q) {
   check(q && typeof q === "object");
   const a = q.args ?? {},
     op = q.action;
+  if (op === "loginInvite") return redeemInvite(store, q, a.code);
   if (op === "login" || op === "activate") {
     const name = normalize(a.username),
       u = await store.find(name);
@@ -68,18 +118,7 @@ export async function serve(store, q) {
       return {
         error: u.worker ? "استخدم تطبيق العامل" : "استخدم تطبيق المدير",
       };
-    u.sessions = [
-      ...(u.sessions ?? []).slice(-4),
-      {
-        digest: hash(token),
-        session: store.sessionId?.(token),
-        expires: Date.now() + 8 * 3600000,
-        ...(q.remember === true && refreshToken ? { refresh: hash(refreshToken), renewableUntil: Date.now() + 365 * 86400000 } : {}),
-      },
-    ];
-    u.attempts = 0;
-    await store.save(u);
-    return { token, username: u.name, ...(q.remember === true && refreshToken ? { refreshToken } : {}) };
+    return startSession(store, q, u, token, refreshToken);
   }
   const u = await store.find(normalize(q.username));
   if (op === "renew" || (op === "logout" && q.refreshToken)) {
@@ -118,6 +157,8 @@ export async function serve(store, q) {
     if (op === "changePassword") {
       check(a.next?.length >= 10 && (await store.verify(u, a.password)), wrong);
       await store.password(u, a.next);
+      delete u.qrInvite;
+      delete u.linkInvite;
       delete u.secretRef;
       u.sessions = [];
     } else u.sessions = u.sessions.filter((s) => s.digest !== hash(q.token));
@@ -139,6 +180,7 @@ export async function serve(store, q) {
   }
   const db = await store.load(u.org);
   if (op === "version") return { version: db.version };
+  if (op === "workerInvite") return issueInvite(store, u, q, db);
   if (op === "shareLogin") return shareLogin(store,u,q,db);
   if (u.supervisor) {
     check(!["assign","createProject","archiveProject","settings"].includes(op),"للمدير الأساسي فقط");
@@ -286,6 +328,8 @@ export async function serve(store, q) {
       x = await store.create(name, w.id, u.org);
     } else
       check(op !== "createWorkerAccess", "الدخول موجود، استخدم إعادة الإصدار");
+    delete x.qrInvite;
+    delete x.linkInvite;
     delete x.secretRef;
     const temporary = secret(),
       until = Date.now() + num(a.hours ?? 24, 1, 168) * 3600000;

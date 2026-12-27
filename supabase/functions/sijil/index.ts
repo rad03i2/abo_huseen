@@ -120,6 +120,13 @@ Deno.serve(async (request) => {
             await sql`select * from sijil.memberships where username=${name} for update`;
           if (r) return membership(r);
         },
+        async invitee(digest: string) {
+          // Lock and recheck before consuming. Two devices cannot use one invitation.
+          const [r] = await sql`select * from sijil.memberships where worker is not null
+            and (security_state->'qrInvite'->>'digest'=${digest}
+              or security_state->'linkInvite'->>'digest'=${digest}) for update`;
+          if (r) return membership(r);
+        },
         async accounts(org: string) {
           return (
             await sql`select * from sijil.memberships where org=${org}`

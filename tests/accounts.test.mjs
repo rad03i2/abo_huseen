@@ -27,6 +27,7 @@ async function fixture(){
     async reveal(u){return vault.get(u.secretRef)},
     async taken(name){return people.some(x=>x.name===name)},
     async find(name){return people.find(x=>x.name===name)},
+    async invitee(digest){return people.find(x=>[x.qrInvite,x.linkInvite].some(i=>i?.digest===digest))},
     async load(){return db},
     async save(){},
     async accounts(){return people},
@@ -132,4 +133,42 @@ test("worker credentials meet the ten-character policy on creation and reissue",
   await assert.rejects(run(session,site,"read"),/انتهت/);
   assert.ok((await login(replacement.username,replacement.password,"worker")).token);
   assert.ok((await share()).password===replacement.password);
+});
+
+test("owner invitations are private, worker-only, single-use and revocable", async () => {
+  const {store,run,manager,project,people,db,ops,login}=await fixture();
+  const p=await project("اختبار"), other=await project("ثان");
+  const {worker}=await run(manager,p,"createWorker",{name:"بسام",standard:480});
+  const invite=(qr=true)=>run(manager,p,"workerInvite",{worker,qr});
+  const redeem=(code,role="worker")=>serve(store,{action:"loginInvite",role,remember:true,args:{code}});
+  const x=people.find(u=>u.worker===worker);
+  await assert.rejects(run(manager,other,"workerInvite",{worker,qr:true}));
+  const qr=await invite(), link=await invite(false);
+  assert.equal(qr.password,undefined);
+  assert.equal(link.password.length,10);
+  assert.match(qr.code,/^[a-f0-9]{48}$/);
+  assert.equal(JSON.stringify([people,db,[...ops],await run(manager,p,"read")]).includes(qr.code),false);
+  assert.ok((await redeem(qr.code,"manager")).error);
+  assert.ok((await redeem("b".repeat(48))).error);
+  const session=await redeem(qr.code);
+  assert.ok(session.token && session.refreshToken);
+  assert.equal(session.username,link.username);
+  assert.equal(session.password,undefined);
+  assert.ok((await redeem(qr.code)).error);
+  await assert.rejects(run(session,p,"workerInvite",{worker,qr:true}));
+  assert.ok((await redeem(link.code)).token);
+  const old=await invite(), fresh=await invite();
+  assert.ok((await redeem(old.code)).error);
+  x.qrInvite.until=Date.now()-1;
+  assert.ok((await redeem(fresh.code)).error);
+  const paused=await invite();
+  await run(manager,p,"setAccess",{worker,enabled:false});
+  assert.ok((await redeem(paused.code)).error);
+  await run(manager,p,"setAccess",{worker,enabled:true});
+  assert.ok((await redeem(paused.code)).error);
+  const reset=await invite(false);
+  await run(manager,p,"issueWorker",{worker});
+  assert.ok((await redeem(reset.code)).error);
+  const issued=await invite(false);
+  assert.ok((await login(issued.username,issued.password,"worker")).token);
 });

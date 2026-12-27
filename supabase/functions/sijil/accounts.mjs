@@ -89,7 +89,7 @@ export function generated() {
 export function owner(u) {
   check(!u.worker && !u.supervisor, "للمدير الأساسي فقط");
 }
-function target(db, u, q, accounts) {
+export function target(db, u, q, accounts) {
   owner(u);
   const a = q.args ?? {};
   if (a.worker) {
@@ -117,6 +117,8 @@ async function saveLogin(store, user, pwd) {
     attempts: 0,
     locked: 0,
   });
+  delete user.qrInvite;
+  delete user.linkInvite;
   delete user.activation;
   delete user.until;
   await store.save(user);
@@ -197,6 +199,8 @@ export async function accountChange(store, u, q, db) {
             x.disabled === a.enabled,
           "راجع حالة الحساب",
         );
+        delete x.qrInvite;
+        delete x.linkInvite;
         x.disabled = !a.enabled;
         x.sessions = [];
         await store.save(x);
