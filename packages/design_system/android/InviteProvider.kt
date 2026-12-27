@@ -58,7 +58,7 @@ class InviteProvider : ContentProvider() {
     override fun delete(uri: Uri, s: String?, a: Array<String>?) = 0
     override fun query(uri: Uri, p: Array<String>?, s: String?, a: Array<String>?, o: String?) =
         MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)).apply {
-            addRow(arrayOf("sijil-qr.png", data(uri).size))
+            addRow(arrayOf<Any>("sijil-qr.png", data(uri).size))
         }
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (mode != "r") throw FileNotFoundException()

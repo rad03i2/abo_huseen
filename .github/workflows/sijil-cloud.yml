@@ -122,7 +122,7 @@ jobs:
           for dir in packages/data apps/manager apps/worker; do
             (cd "$dir" && flutter test --no-pub -r expanded) || status=1
           done
-          (cd apps/manager && flutter test --no-pub -r expanded --dart-define=APP_MODE=SUPABASE test/notification_test.dart test/updates_test.dart test/site_accounts_test.dart) || status=1
+          (cd apps/manager && flutter test --no-pub -r expanded --dart-define=APP_MODE=SUPABASE test/notification_test.dart test/updates_test.dart test/site_accounts_test.dart test/invite_share_test.dart) || status=1
           (cd apps/worker && flutter test --no-pub -r expanded --dart-define=APP_MODE=SUPABASE test/invite_test.dart) || status=1
           exit "$status"
 

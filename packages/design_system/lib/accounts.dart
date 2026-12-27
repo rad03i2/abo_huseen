@@ -170,9 +170,16 @@ List<Widget> accessControls(
   final target = <String, dynamic>{
     if (worker) 'worker': u['id'] else 'username': u['username'],
   };
-  Future<void> change(String op, String label, String detail) async {
+  Future<void> change(
+    String op,
+    String label,
+    String detail, {
+    bool openQr = false,
+  }) async {
+    final epoch = s.generation, project = s.project['id'];
     if (!await confirm(c, label, detail, ok: 'تأكيد')) return;
-    if (!c.mounted) return;
+    if (!c.mounted || epoch != s.generation || project != s.project['id'])
+      return;
     try {
       await s.write(
         s.command(op, {
@@ -180,6 +187,19 @@ List<Widget> accessControls(
           if (op == 'setAccess') 'enabled': disabled,
         }, s.today),
       );
+      if (openQr &&
+          c.mounted &&
+          epoch == s.generation &&
+          project == s.project['id']) {
+        final updated = s.workers.where((w) => w['id'] == u['id']).firstOrNull;
+        if (updated?['shareable'] == true) {
+          await showDialog<void>(
+            context: c,
+            builder: (_) => _WorkerQr(s, updated!),
+          );
+          return;
+        }
+      }
       if (c.mounted) message(c, 'تم حفظ التغيير');
     } catch (e) {
       if (c.mounted) message(c, e is String ? e : disconnected);
@@ -202,6 +222,21 @@ List<Widget> accessControls(
         label: const Text('عرض باركود الدخول'),
         onPressed: clicked(
           () => showDialog<void>(context: c, builder: (_) => _WorkerQr(s, u)),
+        ),
+      ),
+    if (worker && !disabled && u['shareable'] != true)
+      OutlinedButton.icon(
+        icon: const Icon(Icons.qr_code_rounded),
+        label: const Text('تجهيز الباركود والمشاركة'),
+        onPressed: clicked(
+          () => change(
+            'issueWorker',
+            'تجهيز دخول ${u["name"]}',
+            exists
+                ? 'لتفعيل المشاركة سنستبدل كلمة المرور الحالية ونخرج العامل من أجهزته. شاركه البيانات الجديدة بعد التأكيد.'
+                : 'سننشئ بيانات دخول لهذا العامل ونعرض باركوداً لمرة واحدة.',
+            openQr: true,
+          ),
         ),
       ),
     if (worker && !disabled)
