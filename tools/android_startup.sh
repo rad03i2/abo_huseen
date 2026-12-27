@@ -27,6 +27,8 @@ cleanup() {
   if [[ "$?" != 0 ]]; then
     tail -30 "$RUNNER_TEMP/emulator.log"
     timeout 8 adb logcat -b crash -d | tail -60 || true
+    timeout 8 adb logcat -d -t 600 | grep -E 'AndroidRuntime|FATAL|Exception|iq.sijil|flutter|ANR in' | tail -90 || true
+    timeout 8 adb shell dumpsys window | grep mCurrentFocus || true
   fi
   kill "$emulator_pid" 2>/dev/null || true
 }
@@ -67,7 +69,7 @@ for role in manager worker; do
   curl -fsSL --retry 3 --max-time 105 "https://github.com/rad03i2/abo_huseen/releases/download/$previous/sijil-$role.apk" -o "$old"
   echo "$digest  $old" | sha256sum -c -
   adb install "$old"
-  adb shell am start -W -n "$package/.MainActivity"
+  timeout 30 adb shell am start -W -n "$package/.MainActivity"
   sleep 4
   adb shell pidof "$package"
   adb shell am force-stop "$package"
@@ -81,7 +83,9 @@ for role in manager worker; do
   if [[ "$role" == manager ]]; then title='دخول المدير'; fi
   for launch in cold resume restart; do
     if [[ "$launch" == restart ]]; then adb shell am force-stop "$package"; fi
-    adb shell am start -W -n "$package/.MainActivity"
+    # ActivityManager -W can wait indefinitely on API 28. Verify the rendered
+    # screen directly, with bounded waits and crash diagnostics.
+    timeout 25 adb shell am start -n "$package/.MainActivity"
     ready=false
     for attempt in {1..8}; do
       sleep 2
@@ -93,7 +97,7 @@ for role in manager worker; do
       fi
     done
     if [[ "$ready" != true ]]; then
-      adb shell dumpsys window | grep mCurrentFocus || true
+      timeout 8 adb shell dumpsys window | grep mCurrentFocus || true
       echo "Login screen missing on Android API $api: $role $launch" >&2
       exit 1
     fi
@@ -101,7 +105,7 @@ for role in manager worker; do
     if [[ "$launch" == cold ]]; then
       # HOME is asynchronous. Starting immediately can target the still-active
       # app and then strand the test on the launcher during the transition.
-      adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME
+      timeout 25 adb shell am start -a android.intent.action.MAIN -c android.intent.category.HOME
       background=false
       for attempt in {1..10}; do
         sleep 1
@@ -122,7 +126,7 @@ for role in manager worker; do
     # Synthetic fragment. Verify the signed app routes it to confirmation, never redeem it.
     for launch in warm cold; do
       if [[ "$launch" == cold ]]; then adb shell am force-stop "$package"; fi
-      adb shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "sijil-worker://login/#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" -p "$package"
+      timeout 25 adb shell am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "sijil-worker://login/#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" -p "$package"
       ready=false
       for attempt in {1..8}; do
         sleep 2
