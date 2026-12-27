@@ -35,7 +35,8 @@ internal object SijilRuntime {
     // Flutter's UI thread. A single queue preserves vault operation ordering.
     val io = Executors.newSingleThreadExecutor()
     private fun prefs(c: Context) = c.getSharedPreferences("sijil_private", Context.MODE_PRIVATE)
-    private fun key(): SecretKey {
+    @Synchronized fun workKey() = key("sijil_offline_v1")
+    private fun key(alias: String = SijilRuntime.alias): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
         (ks.getKey(alias,null) as? SecretKey)?.let{return it}
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore").apply {
@@ -69,6 +70,7 @@ internal object SijilRuntime {
         runCatching { SijilPush.schedule(c) }
     }
     @Synchronized fun clear(c:Context) {
+        LocalWork.cancel(c)
         prefs(c).edit().clear().commit()
         runCatching{KeyStore.getInstance("AndroidKeyStore").apply{load(null)}.deleteEntry(alias)}
         runCatching { c.getSystemService(JobScheduler::class.java)?.cancel(SijilPush.job) }

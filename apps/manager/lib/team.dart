@@ -3,97 +3,299 @@ part of 'main.dart';
 List<Widget> teamPage(
   BuildContext c,
   Session s,
-  int tab,
   int filter,
   TextEditingController search,
-  ValueChanged<int> change,
   ValueChanged<int> select,
   VoidCallback update,
 ) {
-  final list = s.workers
-      .where(
-        (w) =>
-            searchKey(
-              "${w['name']} ${w['code']} ${w['phone']}",
-            ).contains(searchKey(search.text)) &&
-            (filter == 4) == (w['archived'] == true) &&
-            [
-              true,
-              w['day'] == null,
-              w['balance'] > 0,
-              w['balance'] < 0,
-              true,
-            ][filter],
-      )
-      .toList();
+  final term = searchKey(search.text);
+  final list = s.workers.where((w) {
+    if ((filter == 5) != (w['archived'] == true) ||
+        !searchKey("${w['name']} ${w['code']} ${w['phone']}").contains(term))
+      return false;
+    final registered = w['day'] != null || s.savedDay(w['id'], s.today) != null;
+    return switch (filter) {
+      1 => registered,
+      2 => !registered,
+      3 => w['balance'] > 0,
+      4 => w['balance'] < 0,
+      _ => true,
+    };
+  }).toList();
   return [
     title('العمال'),
-    Row(
-      children: [
-        actionCard('إضافة عامل', 'identification_card', () => newWorker(c, s)),
-        actionCard('يوميات العمال', 'spiral_calendar', () => attendance(c, s)),
-      ],
-    ),
-    periods(c, s),
-    sub('${active(s).length} نشط • رصيد هذا المشروع'),
-    choices(['قائمة العمال', 'سجل الأسبوع'], tab, change),
     small,
-    if (tab == 0) ...[
-      field('بحث بالاسم أو الرمز أو الهاتف', search, change: (_) => update()),
-      choices(
-        ['الكل', 'لم يسجّل اليوم', 'له مستحقات', 'عليه سلفة', 'مؤرشف'],
-        filter,
-        select,
+    TextField(
+      controller: search,
+      onChanged: (_) => update(),
+      textInputAction: TextInputAction.search,
+      decoration: InputDecoration(
+        hintText: 'بحث بالاسم أو الرمز أو الهاتف',
+        hintStyle: font(14, FontWeight.w500, muted),
+        prefixIcon: const Icon(Icons.search_rounded, color: teal),
+        filled: true,
+        fillColor: Colors.white,
+        enabledBorder: OutlineInputBorder(
+          borderRadius: radius(18),
+          borderSide: const BorderSide(color: line),
+        ),
+        suffixIcon: search.text.isEmpty
+            ? null
+            : iconButton('مسح البحث', Icons.close_rounded, () {
+                search.clear();
+                update();
+              }),
       ),
-      small,
-      if (list.isEmpty) empty('لا يوجد عامل مطابق'),
-      for (final w in list) person(c, s, w),
-    ] else
-      WeekGrid(s),
+    ),
+    small,
+    choices(
+      [
+        'الكل',
+        'سجّل اليوم',
+        'لم يسجّل اليوم',
+        'له مستحقات',
+        'عليه سلفة',
+        'مؤرشف',
+      ],
+      filter,
+      select,
+    ),
+    small,
+    if (list.isEmpty) empty('لا يوجد عامل مطابق'),
+    for (final w in list) person(c, s, w),
   ];
 }
 
 Widget person(BuildContext c, Session s, RowData w) {
   final int b = w['balance'];
+  final color = b < 0 ? amber : green;
   return Padding(
-    padding: const EdgeInsets.only(bottom: 10),
-    child: InkWell(
-      enableFeedback: false,
-      onTap: clicked(() => profile(c, s, w['id'])),
-      borderRadius: radius(24),
-      child: panel([
-        workerIdentity(
-          w,
-          trailing: const Icon(
-            FluentIcons.chevron_left_24_regular,
-            color: muted,
-          ),
-        ),
-        const Divider(),
-        pair(
-          badge(dayState(w['day']?['state']), w['day'] == null ? amber : teal),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Material(
+      color: Colors.white,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: radius(19),
+        side: const BorderSide(color: line),
+      ),
+      child: InkWell(
+        enableFeedback: false,
+        onTap: clicked(() => profile(c, s, w['id'])),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+          child: Row(
             children: [
-              sub(
-                b < 0
-                    ? 'عليه سلفة'
-                    : b == 0
-                    ? 'الحساب متوازن'
-                    : 'باقي له',
+              ClipOval(child: workerAvatar(w, 46)),
+              const SizedBox(width: 11),
+              Expanded(
+                flex: 6,
+                child: Text(w['name'], style: font(16, FontWeight.w700)),
               ),
-              Text(
-                s.cash(b.abs()),
-                style: font(19, FontWeight.w700, b < 0 ? amber : green),
+              const SizedBox(width: 6),
+              Flexible(
+                flex: 5,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      b < 0 ? 'عليه سلفة' : 'باقي له',
+                      style: font(12, FontWeight.w500, muted),
+                    ),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        s.cash(b.abs()),
+                        style: font(19, FontWeight.w700, color),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
         ),
-        if (w['pending'] > 0) sub('أجر غير مكتمل', amber),
-      ]),
+      ),
     ),
   );
 }
+
+Widget _workerOverview(BuildContext c, Session s, RowData w) {
+  final int b = w['balance'];
+  const light = Color(0xffc0e7df);
+  Widget amount(String label, dynamic value) => Expanded(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: font(13, FontWeight.w500, light)),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            s.cash(value),
+            style: font(17, FontWeight.w700, Colors.white),
+          ),
+        ),
+      ],
+    ),
+  );
+  return Container(
+    padding: const EdgeInsets.fromLTRB(18, 18, 18, 12),
+    decoration: BoxDecoration(
+      borderRadius: radius(26),
+      gradient: const LinearGradient(
+        begin: Alignment.topRight,
+        end: Alignment.bottomLeft,
+        colors: [Color(0xff006e69), Color(0xff07383f)],
+      ),
+      boxShadow: const [
+        BoxShadow(
+          color: Color(0x14004546),
+          offset: Offset(0, 6),
+          blurRadius: 16,
+        ),
+      ],
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            CircleAvatar(
+              backgroundColor: Colors.white,
+              radius: 30,
+              child: ClipOval(child: workerAvatar(w, 56)),
+            ),
+            const SizedBox(width: 13),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    w['name'],
+                    style: font(20, FontWeight.w700, Colors.white),
+                  ),
+                  Text(
+                    s.project['name'] ?? '',
+                    style: font(13, FontWeight.w500, light),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        gap,
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            Text(
+              b < 0
+                  ? 'سلفة عليه'
+                  : b == 0
+                  ? 'الحساب متوازن'
+                  : 'باقي له',
+              style: font(15, FontWeight.w600, light),
+            ),
+            if (w['pending'] > 0) badge('أجر غير مكتمل', amber),
+          ],
+        ),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              s.cash(b.abs()),
+              style: font(
+                32,
+                FontWeight.w700,
+                b < 0 ? const Color(0xffffdbab) : Colors.white,
+              ),
+            ),
+          ),
+        ),
+        const Divider(color: Color(0x36ffffff), height: 24),
+        Row(
+          children: [
+            amount('أجور الفترة', w['earned']),
+            Container(
+              height: 38,
+              width: 1,
+              color: const Color(0x36ffffff),
+              margin: const EdgeInsets.symmetric(horizontal: 12),
+            ),
+            amount('استلم خلال الفترة', w['received']),
+          ],
+        ),
+        gap,
+        Material(
+          color: const Color(0x20ffffff),
+          borderRadius: radius(15),
+          child: InkWell(
+            enableFeedback: false,
+            borderRadius: radius(15),
+            onTap: clicked(() => report(c, s, w['id'])),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.receipt_long_outlined,
+                    size: 20,
+                    color: Colors.white,
+                  ),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                      'عرض كشف الحساب',
+                      style: font(15, FontWeight.w600, Colors.white),
+                    ),
+                  ),
+                  const Icon(Icons.chevron_left_rounded, color: Colors.white),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+Widget _shortcut(String label, String image, Color color, VoidCallback run) =>
+    Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: Material(
+          color: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: radius(19),
+            side: const BorderSide(color: line),
+          ),
+          child: InkWell(
+            enableFeedback: false,
+            onTap: clicked(run),
+            borderRadius: radius(19),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 3),
+              child: Column(
+                children: [
+                  CircleAvatar(
+                    radius: 21,
+                    backgroundColor: color.withValues(alpha: .08),
+                    child: art(image, 29),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    style: font(14, FontWeight.w700, color),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
 
 List<Widget> policy(Draft f, {bool personal = false}) {
   final n = f.n('standard');
@@ -169,44 +371,39 @@ void profile(BuildContext c, Session s, String id, [int tab = 0]) {
     if (w == null)
       return [empty('لم يعد هذا العامل متاحاً في المشروع المختار')];
     return [
-      hero(
-        s,
-        w['balance'] < 0
-            ? 'سلفة عليه'
-            : w['balance'] == 0
-            ? 'الحساب متوازن'
-            : 'باقي له',
-        'identification_card',
-        w['balance'],
-        [('أجور الفترة', w['earned']), ('استلم خلال الفترة', w['received'])],
-        'عرض كشف الحساب',
-        () => report(x, s, id),
-        personName: w['name'],
-        avatar: workerAvatar(w, 60),
-        hint: w['pending'] > 0 ? 'غير مكتمل' : null,
-      ),
+      _workerOverview(x, s, w),
+      if (s.pendingWork.any(
+        (q) =>
+            q['project'] == s.project['id'] &&
+            (q['args']['worker'] == id ||
+                rows(q['args']['rows']).any((r) => r['worker'] == id)),
+      ))
+        link('حركات بانتظار المزامنة', () => pendingPage(x, s)),
       small,
       Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          actionCard(
+          _shortcut(
             'سجّل يومية',
             'clipboard',
+            teal,
             () => attendance(x, s, worker: id),
           ),
-          actionCard(
+          _shortcut(
             'ادفع',
             'money_bag',
+            green,
             () => payment(x, s, worker: id),
-            color: green,
           ),
-          actionCard(
+          _shortcut(
             'سلفة',
             'receipt',
+            amber,
             () => payment(x, s, worker: id, advance: true),
-            color: amber,
           ),
         ],
       ),
+      small,
       periods(x, s),
       choices(
         ['اليوميات', 'الحساب', 'الإعدادات'],
@@ -475,15 +672,17 @@ void attendance(
       }
     });
     try {
-      final data = await s.read(start: d, end: d);
+      final data = await s.attendanceView(d);
       if (!f.c.mounted || f.date != d) return;
       f.set(() {
         snapshot = data;
         for (final w in rows(data['workers'])) {
           final k = w['id'] as String;
-          final entry = rows(w['history'])
-              .where((e) => e['kind'] == 'attendance' && e['date'] == d)
-              .firstOrNull;
+          final entry =
+              s.savedDay(k, d) ??
+              rows(w['history'])
+                  .where((e) => e['kind'] == 'attendance' && e['date'] == d)
+                  .firstOrNull;
           if (entry != null) {
             existing[k] = entry;
             f.v[k] = entry['state'];
@@ -715,7 +914,7 @@ void attendanceSaved(
   List<RowData> people,
   String day,
 ) {
-  final result = s.read(start: day, end: day);
+  final result = s.attendanceView(day);
   page(
     c,
     'اليوميات المحفوظة',
@@ -766,222 +965,4 @@ void attendanceSaved(
     ],
     session: s,
   );
-}
-
-class WeekGrid extends StatefulWidget {
-  const WeekGrid(this.s, {super.key});
-  final Session s;
-  @override
-  State<WeekGrid> createState() => _WeekGrid();
-}
-
-class _WeekGrid extends State<WeekGrid> {
-  final names = ScrollController(), grid = ScrollController();
-  bool syncing = false;
-  void follow(ScrollController a, ScrollController b) {
-    if (syncing ||
-        !a.hasClients ||
-        !b.hasClients ||
-        !b.position.hasContentDimensions)
-      return;
-    syncing = true;
-    try {
-      b.jumpTo(a.offset.clamp(0, b.position.maxScrollExtent));
-    } finally {
-      syncing = false;
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    names.addListener(() => follow(names, grid));
-    grid.addListener(() => follow(grid, names));
-  }
-
-  @override
-  void dispose() {
-    names.dispose();
-    grid.dispose();
-    super.dispose();
-  }
-
-  late String start = saturday(widget.s.today);
-  late Future<RowData> data = load();
-  late int version = widget.s.data['version'];
-  @override
-  void didUpdateWidget(covariant WeekGrid old) {
-    super.didUpdateWidget(old);
-    if (version != widget.s.data['version']) {
-      version = widget.s.data['version'];
-      data = load();
-    }
-  }
-
-  Future<RowData> load() => widget.s.read(start: start, end: shift(start, 6));
-  void move(int n) => setState(() {
-    start = shift(start, n);
-    data = load();
-  });
-  @override
-  Widget build(BuildContext c) {
-    final s = widget.s;
-    final h = MediaQuery.textScalerOf(c).scale(76);
-    Widget cell(
-      String value,
-      VoidCallback run, {
-      String? semantics,
-      double width = 68,
-      bool today = false,
-    }) => Semantics(
-      label: semantics,
-      excludeSemantics: semantics != null,
-      button: true,
-      onTap: clicked(run),
-      child: InkWell(
-        enableFeedback: false,
-        onTap: clicked(run),
-        child: Container(
-          alignment: Alignment.center,
-          width: width,
-          height: h,
-          decoration: BoxDecoration(
-            color: today ? const Color(0xffe6f4f2) : Colors.white,
-            border: Border.all(color: line),
-          ),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(value, textAlign: TextAlign.center, style: font(14)),
-          ),
-        ),
-      ),
-    );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        pair(
-          link('الأسبوع السابق', () => move(-7)),
-          link('التالي', () => move(7)),
-        ),
-        sub(isolate(start)),
-        small,
-        FutureBuilder<RowData>(
-          future: data,
-          builder: (x, snap) {
-            if (snap.hasError) return link('إعادة المحاولة', () => move(0));
-            if (!snap.hasData) return const LinearProgressIndicator();
-            final all = rows(snap.data!['workers']);
-            final dates = between(start, shift(start, 6));
-            final scale = MediaQuery.textScalerOf(c).scale(14) / 14;
-            final dayWidth = 68.0 * scale.clamp(1, 2);
-            final nameWidth = 84.0 * scale.clamp(1, 1.5);
-            final summaryWidth = 146.0 * scale.clamp(1, 2);
-            Widget attendanceCell(RowData w, String d) {
-              final e = rows(w['history'])
-                  .where((e) => e['kind'] == 'attendance' && e['date'] == d)
-                  .firstOrNull;
-              return cell(
-                e == null
-                    ? '—'
-                    : e['state'] == 'ساعات'
-                    ? clock(e['minutes'])
-                    : attendanceMarks.contains(e['state']) &&
-                          marks.contains(e['state'])
-                    ? symbols[marks.indexOf(e['state'])]
-                    : 'سابق',
-                () => e == null
-                    ? attendance(c, s, date: d, worker: w['id'])
-                    : inspect(c, s, e),
-                width: dayWidth,
-                today: d == s.today,
-                semantics:
-                    "${w['name']} ${pretty(d)} ${dayState(e?['state'])} إضافي ${e?['overtime'] ?? 0} دقيقة",
-              );
-            }
-
-            Widget fixedColumn(
-              Widget header,
-              ScrollController controller,
-              Widget Function(RowData) buildRow,
-            ) {
-              return Column(
-                children: [
-                  header,
-                  Expanded(
-                    child: ListView.builder(
-                      physics: const ClampingScrollPhysics(),
-                      controller: controller,
-                      itemExtent: h,
-                      itemCount: all.length,
-                      itemBuilder: (c, index) => buildRow(all[index]),
-                    ),
-                  ),
-                ],
-              );
-            }
-
-            return SizedBox(
-              height: h * (1 + all.length.clamp(0, 6)),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    width: nameWidth,
-                    child: fixedColumn(
-                      cell('العامل', () => move(0), width: nameWidth),
-                      names,
-                      (w) => cell(
-                        w['name'],
-                        () => profile(c, s, w['id']),
-                        width: nameWidth,
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: SizedBox(
-                        width: 7 * dayWidth + summaryWidth,
-                        child: fixedColumn(
-                          Row(
-                            children: [
-                              for (final (i, d) in dates.indexed)
-                                cell(
-                                  '${week[i]}\n${dt(d).day}',
-                                  () => attendance(c, s, date: d),
-                                  width: dayWidth,
-                                  today: d == s.today,
-                                ),
-                              cell(
-                                'مكافئ • إضافي • أجر',
-                                () => move(0),
-                                width: summaryWidth,
-                              ),
-                            ],
-                          ),
-                          grid,
-                          (w) => Row(
-                            children: [
-                              for (final day in dates) attendanceCell(w, day),
-                              cell(
-                                "${w['equivalent']} • ${s.cash(w['extra'], unit: false)}\n${s.cash(w['earned'], unit: false)}",
-                                () => profile(c, s, w['id']),
-                                width: summaryWidth,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
-        gap,
-        sub('X كامل • / نصف • س ساعات • غ غياب • — غير مسجّل'),
-      ],
-    );
-  }
 }

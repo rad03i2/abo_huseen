@@ -8,7 +8,10 @@ void message(BuildContext c, String text, {VoidCallback? action}) =>
           content: Text(text),
           action: action == null
               ? null
-              : SnackBarAction(label: 'عرض الحركة', onPressed: clicked(action)!),
+              : SnackBarAction(
+                  label: 'عرض الحركة',
+                  onPressed: clicked(action)!,
+                ),
         ),
       );
 Future<bool> confirm(
@@ -139,9 +142,16 @@ class Draft {
     title: Text(name),
     value: v[k] == true,
     enableFeedback: false,
-    onChanged: (x) { playClick(); put(k, x); },
+    onChanged: (x) {
+      playClick();
+      put(k, x);
+    },
   );
-  Widget day([String k = 'date', String name = 'التاريخ الفعلي', VoidCallback? after]) => tile(
+  Widget day([
+    String k = 'date',
+    String name = 'التاريخ الفعلي',
+    VoidCallback? after,
+  ]) => tile(
     name,
     () async {
       final d = await showDatePicker(
@@ -150,7 +160,11 @@ class Draft {
         firstDate: DateTime(1900),
         lastDate: DateTime(2199),
       );
-      if (d != null && c.mounted) { playClick(); put(k, iso(d)); after?.call(); }
+      if (d != null && c.mounted) {
+        playClick();
+        put(k, iso(d));
+        after?.call();
+      }
     },
     image: 'spiral_calendar',
     end: Text(isolate(dateDisplay(v[k] ?? date))),
@@ -179,7 +193,7 @@ class Draft {
   Widget counter(String k, String name, String unit, {String? image}) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      if (image == null) strong(name) else section(name,image:image),
+      if (image == null) strong(name) else section(name, image: image),
       sub(unit),
       Row(
         children: [
@@ -273,10 +287,8 @@ Future<RowData?> edit(
             error = '';
           });
           try {
-            if (s.offline) {
-              await s.refresh();
-              if (s.offline) throw disconnected;
-            }
+            if (s.offline && !s.canQueue(action?.call(f) ?? op))
+              throw 'هذا الإجراء يحتاج إلى اتصال بالإنترنت';
             if (pending == null) {
               final payload = args(f);
               if (version != s.data['version']) {
@@ -300,38 +312,53 @@ Future<RowData?> edit(
                   'priceAttendance',
                   'correctWork',
                 };
-                if (s.manager && serverReview.contains(op)) {
-                  final preview = await s.call({
-                    ...s.command(
-                      'preview',
-                      payload,
-                      f.date,
-                      version: version,
-                      projectId: project,
-                    ),
-                    'command': op,
-                  });
-                  if (!ctx.mounted) return;
-                  final entries = rows(preview['days']);
-                  text = [
-                    text,
-                    if (preview['after'] != null)
-                      'الرصيد عند نهاية ${f.date} • ${s.cash(preview['after'])}',
-                    if (preview['available'] != null)
-                      'المتاح من السند • ${s.cash(preview['available'])}',
-                    for (final row in rows(preview['released']))
-                      'إعادة فتح • ${cats[row['cat']]} • ${s.cash(row['value'])}',
-                    for (final row in entries)
-                      "${row['name']} • ${row['date']} • ${row['state']} • ${row['minutes']} د + ${row['overtime']} د • ${row['pending'] ? 'غير مسعر' : s.cash(row['amount'])}",
-                  ].join('\n');
+                if (s.manager && serverReview.contains(op) && !s.offline) {
+                  try {
+                    final preview = await s.call({
+                      ...s.command(
+                        'preview',
+                        payload,
+                        f.date,
+                        version: version,
+                        projectId: project,
+                      ),
+                      'command': op,
+                    });
+                    if (!ctx.mounted) return;
+                    final entries = rows(preview['days']);
+                    text = [
+                      text,
+                      if (preview['after'] != null)
+                        'الرصيد عند نهاية ${f.date} • ${s.cash(preview['after'])}',
+                      if (preview['available'] != null)
+                        'المتاح من السند • ${s.cash(preview['available'])}',
+                      for (final row in rows(preview['released']))
+                        'إعادة فتح • ${cats[row['cat']]} • ${s.cash(row['value'])}',
+                      for (final row in entries)
+                        "${row['name']} • ${row['date']} • ${row['state']} • ${row['minutes']} د + ${row['overtime']} د • ${row['pending'] ? 'غير مسعر' : s.cash(row['amount'])}",
+                    ].join('\n');
+                  } catch (e) {
+                    if (e != disconnected || !s.canQueue(op)) rethrow;
+                  }
                 }
+                final local = s.offline || s.pendingWork.isNotEmpty;
                 if (!ctx.mounted) return;
                 final approved = reviewCard == null
-                    ? await confirm(ctx, 'مراجعة واعتماد', text)
+                    ? await confirm(
+                        ctx,
+                        local
+                            ? 'حفظ على الهاتف بانتظار المزامنة'
+                            : 'مراجعة واعتماد',
+                        text,
+                      )
                     : await showDialog<bool>(
                         context: ctx,
                         builder: (x) => AlertDialog(
-                          title: strong('مراجعة واعتماد'),
+                          title: strong(
+                            local
+                                ? 'حفظ على الهاتف بانتظار المزامنة'
+                                : 'مراجعة واعتماد',
+                          ),
                           content: SingleChildScrollView(child: reviewCard(f)),
                           actions: [
                             link('رجوع', () => Navigator.pop(x, false)),
@@ -350,15 +377,19 @@ Future<RowData?> edit(
               );
             }
             final r = await s.write(pending!);
-            s.effect(op == 'createWorker' ? 'subscriber_added' : 'payment_success');
+            s.effect(
+              op == 'createWorker' ? 'subscriber_added' : 'payment_success',
+            );
             if (ctx.mounted) Navigator.pop(ctx, r);
           } catch (e) {
             s.effect('payment_failed');
             if (e != disconnected) {
               pending = null;
-              await s.retry();
+              if (!s.offline) await s.retry();
             }
-            error = e is String ? e : 'تعذّر إكمال العملية. تحقق من البيانات وأعد المحاولة';
+            error = e is String
+                ? e
+                : 'تعذّر إكمال العملية. تحقق من البيانات وأعد المحاولة';
           } finally {
             if (ctx.mounted) set(() => busy = false);
           }
@@ -428,12 +459,20 @@ Future<RowData?> edit(
   // editing controllers only after the route has left the overlay.
   final closed = draft;
   if (closed != null) {
-    unawaited((sheetRoute?.completed ?? Future<dynamic>.value()).then<void>((_) {
-      for (final controller in closed.controllers.values) { controller.dispose(); }
-      closed.controllers.clear();
-    }));
+    unawaited(
+      (sheetRoute?.completed ?? Future<dynamic>.value()).then<void>((_) {
+        for (final controller in closed.controllers.values) {
+          controller.dispose();
+        }
+        closed.controllers.clear();
+      }),
+    );
   }
   if (result != null && c.mounted) {
+    if (result['queued'] == true) {
+      message(c, 'حُفظ على الهاتف • بانتظار المزامنة');
+      return result;
+    }
     message(
       c,
       'تم الحفظ • سند ${result['version'] ?? ''}',

@@ -18,7 +18,7 @@ class Manager extends StatefulWidget {
 
 class _Manager extends State<Manager> {
   Session get s => widget.s;
-  int tab = 0, team = 0, filter = 0, finance = 0;
+  int tab = 0, filter = 0, finance = 0;
   final search = TextEditingController(), query = TextEditingController();
   @override
   void dispose() {
@@ -55,10 +55,8 @@ class _Manager extends State<Manager> {
         1 => teamPage(
           c,
           s,
-          team,
           filter,
           search,
-          (x) => setState(() => team = x),
           (x) => setState(() => filter = x),
           () => setState(() {}),
         ),
@@ -81,8 +79,9 @@ List<RowData> active(Session s) =>
     s.workers.where((w) => w['archived'] != true).toList();
 List<Widget> home(BuildContext c, Session s, VoidCallback finance) {
   final all = active(s);
-  final missing = all.where((w) => w['day'] == null).length;
-  final absent = all.where((w) => w['day']?['state'] == 'غياب').length;
+  RowData? day(RowData w) => s.savedDay(w['id'], s.today) ?? w['day'];
+  final missing = all.where((w) => day(w) == null).length;
+  final absent = all.where((w) => day(w)?['state'] == 'غياب').length;
   return [
     header(c, s, s.project['owner']),
     periods(c, s),

@@ -73,6 +73,41 @@ internal object SijilPush {
         require(base.startsWith("https://"))
         val query = session.getJSONObject("auth").put("action", action).put("args", args)
         if (action == "renew") query.put("refreshToken", session.getString("refreshToken"))
+        return post(session, query, short)
+    }
+
+    // One in-flight refresh across background notifications and queued work.
+    private val renewal = Any()
+    private fun renewSnapshot(c: Context, saved: String): String? = synchronized(renewal) {
+        val session = JSONObject(saved)
+        if (SijilRuntime.visible || session.isNull("refreshToken") || SijilRuntime.load(c) != saved) return null
+        val response = call(saved, "renew", JSONObject(), true)
+        val auth = session.getJSONObject("auth")
+        if (response.optString("username") != auth.getString("username")) return null
+        auth.put("token", response.getString("token"))
+        session.put("refreshToken", response.getString("refreshToken"))
+        session.toString()
+    }
+
+    fun renewWork(c: Context, saved: String): String? = synchronized(renewal) {
+        val next = renewSnapshot(c, saved) ?: return null
+        synchronized(SijilRuntime) {
+            if (SijilRuntime.load(c) != saved) return null
+            SijilRuntime.save(c, next)
+        }
+        next
+    }
+
+    fun submitWork(saved: String, query: JSONObject): JSONObject {
+        val session = JSONObject(saved)
+        val auth = session.getJSONObject("auth")
+        query.put("username",auth.getString("username")).put("token",auth.getString("token"))
+        return post(session, query, false)
+    }
+
+    private fun post(session: JSONObject, query: JSONObject, short: Boolean): JSONObject {
+        val base = session.getString("url")
+        require(base.startsWith("https://"))
         val connection = URL("$base/functions/v1/sijil").openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"
@@ -161,18 +196,7 @@ internal object SijilPush {
                 c, details?.title ?: "إشعار جديد من سِجلّ",
                 details?.body ?: "افتح التطبيق للاطلاع على التفاصيل", id
             )
-            override fun renew(saved: String): String? {
-                // Flutter handles its own renewal while active and reloads a
-                // rotated refresh token from the vault before renewing.
-                val session = JSONObject(saved)
-                if (SijilRuntime.visible || session.isNull("refreshToken")) return null
-                val response = call(saved, "renew", JSONObject(), true)
-                val auth = session.getJSONObject("auth")
-                if (response.optString("username") != auth.getString("username")) return null
-                auth.put("token", response.getString("token"))
-                session.put("refreshToken", response.getString("refreshToken"))
-                return session.toString()
-            }
+            override fun renew(saved: String) = renewSnapshot(c, saved)
             override fun saveSession(value: String) = SijilRuntime.save(c, value)
             override fun fetch(saved: String, binding: String, seq: Long): Details? {
                 val args = JSONObject().put("binding", binding).put("seq", seq)

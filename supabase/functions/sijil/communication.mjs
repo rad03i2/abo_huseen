@@ -13,6 +13,7 @@ async function invalidate(sql,uids){
 export async function communicate(sql,u,q){
  const p=q.project, a=q.args??{};
  check(typeof p==="string" && /^[0-9a-f-]{36}$/i.test(p),"اختر المشروع أولاً");
+ const split=a.splitInbox===true;
  const members=await eligible(sql,u.org,p);
  const me=members.find(x=>x.uid===u.uid);
  check(me,"لا صلاحية للمحادثة في هذا المشروع");
@@ -38,7 +39,7 @@ export async function communicate(sql,u,q){
  if(q.action==="commRead"){
    const through=cap(a.through??a.seq);
    check(through<9007199254740991,"حدد الإشعار");
-   await sql`update sijil.inbox set read_at=now() where org=${u.org} and project=${p} and recipient=${u.uid} and seq<=${through} and (${a.seq!=null}=false or seq=${through}) and read_at is null`;
+   await sql`update sijil.inbox set read_at=now() where org=${u.org} and project=${p} and recipient=${u.uid} and (${split}=false or kind<>'chat') and seq<=${through} and (${a.seq!=null}=false or seq=${through}) and read_at is null`;
  }
  if(q.action==="chatRead"){
    const through=cap(a.through);
@@ -47,12 +48,19 @@ export async function communicate(sql,u,q){
    await sql`insert into sijil.chat_reads values(${u.org},${p},${u.uid},${last.seq}) on conflict(org,project,recipient) do update set last_seq=greatest(sijil.chat_reads.last_seq,excluded.last_seq)`;
    await sql`update sijil.inbox set read_at=now() where org=${u.org} and project=${p} and recipient=${u.uid} and chat_seq<=${last.seq} and read_at is null`;
  }
- const [count]=await sql`select count(*)::int as n from sijil.inbox where org=${u.org} and project=${p} and recipient=${u.uid} and read_at is null`;
+ const [count]=await sql`select count(*)::int as n from sijil.inbox where org=${u.org} and project=${p} and recipient=${u.uid} and (${split}=false or kind<>'chat') and read_at is null`;
  const [chat]=await sql`select count(*)::int as n from sijil.chat_messages where org=${u.org} and project=${p} and sender<>${u.uid} and seq>coalesce((select last_seq from sijil.chat_reads where org=${u.org} and project=${p} and recipient=${u.uid}),0)`;
  const messages=a.summary===true?[]:await sql`select seq::float8 as seq,name,code,worker as id,worker is null as manager,sender,sender=${u.uid} as mine,message,created::text
  from sijil.chat_messages where org=${u.org} and project=${p} and seq<${cap(a.beforeMessage)} order by seq desc limit 60`;
  const notices=await sql`select seq::float8 as seq,kind,title,body,created::text,read_at is not null as read
- from sijil.inbox where org=${u.org} and project=${p} and recipient=${u.uid} and seq<${cap(a.beforeNotice)} order by seq desc limit 60`;
+ from sijil.inbox where org=${u.org} and project=${p} and recipient=${u.uid} and (${split}=false or kind<>'chat') and seq<${cap(a.beforeNotice)} order by seq desc limit 60`;
+ const deviceNotices=split&&!a.beforeMessage&&!a.beforeNotice?await sql`select seq::float8 as seq,kind,title,body,created::text,read_at is not null as read
+ from sijil.inbox where org=${u.org} and project=${p} and recipient=${u.uid} order by seq desc limit 60`:undefined;
+ if(split&& !me.worker)for(const notice of notices){
+   if(notice.kind!=="request")continue;
+   const match=members.filter(m=>m.worker&&notice.title==="طلب من "+m.name);
+   if(match.length===1)notice.worker=match[0].worker;
+ }
  const photos={};
  for(const msg of messages){
    const member=members.find(m=>m.uid===msg.sender);
@@ -60,7 +68,7 @@ export async function communicate(sql,u,q){
    if(member?.photo){msg.portraitKey=member.uid;photos[member.uid]=member.photo;}
    delete msg.sender;
  }
- return {photos,project:p,username:u.name,unread:count.n,chatUnread:chat.n,messages,notices,memberCount:members.length};
+ return {photos,deviceNotices,project:p,username:u.name,unread:count.n,chatUnread:chat.n,messages,notices,memberCount:members.length};
 }
 export async function publishNotices(sql,db,u,delta){
  const event=delta.audit.at(-1);if(!event?.project)return;

@@ -7,7 +7,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/assets"
 cp "$1"/sijil-{manager,worker}.apk "$work/assets/"
-kotlinc -classpath "$android" packages/design_system/android/{UpdateTransfer,SijilUpdater,ApkShare}.kt \
+kotlinc -classpath "$android" packages/design_system/android/{UpdateTransfer,SijilUpdater,ApkShare,NoticeDelivery,SijilRuntime,LocalWork}.kt \
   tests/android/update/CheckUpgrade.kt -include-runtime -d "$work/check.jar"
 "$tools/d8" --min-api 24 --lib "$android" --output "$work" "$work/check.jar"
 "$tools/aapt" package -f -I "$android" -M tests/android/update/AndroidManifest.xml -F "$work/raw.apk"

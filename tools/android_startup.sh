@@ -60,10 +60,10 @@ for role in manager worker; do
       digest=36bdd2c52431a9449aa407beddc3d67129d4152eefbea6ec21e99b9c8902fa7c
     fi
   else
-    previous=v1.6.0-build14
-    digest=d53abc79204131d2e3ab052ceade117a8c91df8fc0a5767e0d67d50678c5f1c2
+    previous=v1.6.1-build15
+    digest=77a90b75f64882d345b7f1b85a47390b2dfeef0b491bf3d31afefd48756d2e94
     if [[ "$role" == manager ]]; then
-      digest=b3a07118f7dd9299129d82518d8148807a3853a93a7eeb67cc0d167102c98118
+      digest=178207e2335963efb8a15ad56afdfcc3351e5f932c2c79d277943bfde132e050
     fi
   fi
   curl -fsSL --retry 3 --max-time 105 "https://github.com/rad03i2/abo_huseen/releases/download/$previous/sijil-$role.apk" -o "$old"
@@ -77,6 +77,7 @@ for role in manager worker; do
   timeout 90 adb shell am instrument -w -r -e role "$role" -e version "$tag" \
     -e sha "$(sha256sum "$file" | cut -d' ' -f1)" -e bytes "$(stat -c %s "$file")" \
     iq.sijil.updatecheck/iq.sijil.common.CheckUpgrade | tee "$RUNNER_TEMP/verify-$role.txt"
+  grep -F "localWork=encrypted-isolated-roundtrip" "$RUNNER_TEMP/verify-$role.txt"
   grep -F "check=verified-$role" "$RUNNER_TEMP/verify-$role.txt"
   adb install -r "dist/sijil-$role.apk"
   title='دخول العامل'

@@ -181,7 +181,10 @@ open class SijilActivity : FlutterActivity() {
         mutePlatformClick()
         if(!hasFocus)effects?.stopTouch()
     }
-    override fun onDestroy(){update?.cancelled=true;update=null;effects?.release();effects=null;progressChannel=null;super.onDestroy()}
+    override fun onDestroy(){
+        network?.let { runCatching { getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(it) } }
+        network=null
+        update?.cancelled=true;update=null;effects?.release();effects=null;progressChannel=null;super.onDestroy()}
 
     private fun background(result:MethodChannel.Result,work:()->Any?){
         SijilRuntime.io.execute{
@@ -296,8 +299,24 @@ open class SijilActivity : FlutterActivity() {
         }catch(_:Exception){finishUpdate(request,"permission","تعذر فتح إعدادات تثبيت التحديث")}
     }
 
+    private var network: android.net.ConnectivityManager.NetworkCallback? = null
+    private fun watchNetwork(engine: FlutterEngine) {
+        val channel = MethodChannel(engine.dartExecutor.binaryMessenger,"iq.sijil/network")
+        val callback = object: android.net.ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(n: android.net.Network, caps: android.net.NetworkCapabilities) {
+                if (caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+                    runOnUiThread { if (!isDestroyed) channel.invokeMethod("online", null) }
+            }
+            override fun onLost(n: android.net.Network) {
+                runOnUiThread { if (!isDestroyed) channel.invokeMethod("offline", null) }
+            }
+        }
+        getSystemService(android.net.ConnectivityManager::class.java)?.registerDefaultNetworkCallback(callback)
+        network=callback
+    }
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        runCatching { watchNetwork(engine) }
         if (packageName == "iq.sijil.worker") {
             receiveLink(intent)
             inviteChannel = MethodChannel(engine.dartExecutor.binaryMessenger, "iq.sijil/invite").apply {
@@ -336,6 +355,13 @@ open class SijilActivity : FlutterActivity() {
                       }catch(_:Exception){runOnUiThread{result.error("apk","تعذر تجهيز نسخة موثوقة",null)}}
                   }.start()
               }
+              "workLoad" -> background(result) { LocalWork.load(app, call.arguments as String) }
+              "workSave" -> background(result) {
+                  val args = call.arguments as List<*>
+                  LocalWork.save(app, args[0] as String, args[1] as String, args[2] as Boolean)
+                  null
+              }
+              "workClear" -> background(result) { LocalWork.clear(app, call.arguments as String); null }
               "loadSession"->background(result){SijilRuntime.load(app)}
               "saveSession"->{val value=call.arguments as String;background(result){SijilRuntime.save(app,value);null}}
               "clearSession"->background(result){SijilRuntime.clear(app);null}

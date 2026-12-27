@@ -57,7 +57,8 @@ void visual(bool manager, Widget Function(Session) app) {
       // Check the rendered screen in memory at every size without publishing
       // screenshots of financial or worker information to the repository.
       expect(t.takeException(), isNull, reason: '$role/$name');
-      final boundary = key.currentContext!.findRenderObject() as RenderRepaintBoundary;
+      final boundary =
+          key.currentContext!.findRenderObject() as RenderRepaintBoundary;
       expect(boundary.size.width, greaterThan(0), reason: name);
       expect(boundary.size.height, greaterThan(0), reason: name);
       expect(boundary.debugNeedsPaint, isFalse, reason: name);
@@ -103,6 +104,21 @@ void visual(bool manager, Widget Function(Session) app) {
       await tap('تأكيد');
       await tap('العمال');
       await shot('team');
+      expect(find.text('سجل الأسبوع'), findsNothing);
+      expect(find.text('إضافة عامل'), findsNothing);
+      expect(find.text('هذا الأسبوع'), findsNothing);
+      expect(find.byIcon(Icons.search_rounded), findsOneWidget);
+      await t.tap(
+        find
+            .text(s.workers.firstWhere((w) => w['archived'] != true)['name'])
+            .first,
+      );
+      await shot('worker-profile');
+      expect(find.text('سجّل يومية'), findsOneWidget);
+      await t.tap(find.byTooltip('رجوع'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('إضافة حركة'));
+      await t.pumpAndSettle();
       await tap('يوميات العمال');
       await shot('attendance');
       expect(find.text('تاريخ اليومية'), findsOneWidget);
@@ -111,8 +127,7 @@ void visual(bool manager, Widget Function(Session) app) {
       expect(find.text('نصف').hitTestable(), findsWidgets);
       await t.tap(find.byTooltip('إغلاق'));
       await t.pumpAndSettle();
-      await tap('سجل الأسبوع');
-      await shot('week');
+
       await tap('المالية');
       await shot('money');
     } else {
@@ -129,4 +144,3 @@ void visual(bool manager, Widget Function(Session) app) {
     await t.pumpWidget(const SizedBox());
   });
 }
-

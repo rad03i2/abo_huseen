@@ -24,6 +24,21 @@ class CheckUpgrade : Instrumentation() {
         val result = Bundle()
         try {
             val role = args.getString("role")!!
+            val owner = "offline-test-$role"
+            val value = "حركة تجريبية".repeat(8192)
+            LocalWork.save(targetContext, owner, value, false)
+            check(LocalWork.load(targetContext, owner) == value)
+            check(LocalWork.load(targetContext, "another-$role") == null)
+            val file = targetContext.noBackupFilesDir.listFiles()!!.single {
+                it.name.startsWith("work-") && it.name.endsWith(".bin")
+            }
+            val sealed = file.readBytes()
+            check(!String(sealed, Charsets.UTF_8).contains("حركة تجريبية"))
+            LocalWork.save(targetContext, owner, value, false)
+            check(!sealed.contentEquals(file.readBytes()))
+            LocalWork.clear(targetContext, owner)
+            check(LocalWork.load(targetContext, owner) == null)
+            result.putString("localWork", "encrypted-isolated-roundtrip")
             if (role == "manager") {
                 // Exercise Android's IPC serialization without opening any real conversation.
                 val text = "مستخدم اختباري\nكلمة مؤقتة\nhttps://example.invalid/#test"
@@ -90,4 +105,14 @@ class CheckUpgrade : Instrumentation() {
             finish(0, result)
         }
     }
+}
+
+// The isolated instrumentation APK has no internet permission. Exercise the
+// release vaults, never Firebase or a live database.
+internal object SijilPush {
+    const val job = 8003
+    fun enabled(c: android.content.Context) = false
+    fun schedule(c: android.content.Context) = Unit
+    fun renewWork(c: android.content.Context, saved: String): String? = error("no network")
+    fun submitWork(saved: String, query: org.json.JSONObject): org.json.JSONObject = error("no network")
 }

@@ -12,6 +12,7 @@ export 'package:fluentui_system_icons/fluentui_system_icons.dart';
 export 'package:data/data.dart';
 export 'package:domain/domain.dart';
 part 'forms.dart';
+part 'pending.dart';
 part 'statement.dart';
 part 'ledger_cards.dart';
 part 'login.dart';
@@ -402,11 +403,16 @@ class Sijil extends StatefulWidget {
 }
 
 class _App extends State<Sijil> with WidgetsBindingObserver {
+  static const network = MethodChannel('iq.sijil/network');
   Session get s => widget.s;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (!demo)
+      network.setMethodCallHandler((call) async {
+        if (mounted) s.networkChanged(call.method == 'online');
+      });
     s.addListener(_clearShared);
     unawaited(s.restore());
   }
@@ -423,6 +429,7 @@ class _App extends State<Sijil> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (!demo) network.setMethodCallHandler(null);
     s.removeListener(_clearShared);
     s.dispose();
     super.dispose();
@@ -472,14 +479,16 @@ class _App extends State<Sijil> with WidgetsBindingObserver {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      art(s.manager ? 'role_manager' : 'role_worker', 80),
-                      gap,
-                      if (!s.offline)
-                        const SizedBox(
-                          width: 110,
-                          child: LinearProgressIndicator(),
+                      if (s.offline) ...[
+                        const Icon(
+                          Icons.cloud_off_rounded,
+                          size: 36,
+                          color: teal,
                         ),
-                      if (s.offline) sub('تحقق من اتصال الإنترنت'),
+                        gap,
+                        sub('اتصل بالإنترنت أول مرة لحفظ نسخة على هذا الهاتف'),
+                        gap,
+                      ],
                       if (s.offline) button('إعادة المحاولة', s.restore),
                       if (s.offline) link('تسجيل الخروج', s.logout),
                     ],
@@ -555,15 +564,8 @@ Widget shell(
     body: SafeArea(
       child: Column(
         children: [
-          if (s.offline)
-            Material(
-              color: soft,
-              child: tile(
-                'قديمة • آخر تحديث ${s.updated}',
-                s.retry,
-                detail: 'اضغط لإعادة الاتصال',
-              ),
-            ),
+          if (s.offline || s.pendingWork.isNotEmpty || s.storageProblem)
+            syncStrip(c, s),
           Expanded(
             child: AnimatedSwitcher(
               duration: Duration(
@@ -784,7 +786,7 @@ Widget header(BuildContext c, Session s, String name) => Column(
         Expanded(child: title('هلا، ${s.data["display"] ?? name}')),
         countButton(
           'المحادثة الجماعية',
-          Icons.send_rounded,
+          Icons.north_rounded,
           s.chatUnread,
           () => openCommunication(c, s, true),
         ),
@@ -852,7 +854,9 @@ Widget header(BuildContext c, Session s, String name) => Column(
                 ),
               ),
             ),
-      sub(pretty(s.today)),
+      sub(
+        '${week[(dt(s.today).weekday + 1) % 7]}، ${isolate(dateDisplay(s.today).substring(0, 5).replaceAll('-', '/'))}',
+      ),
     ),
   ],
 );

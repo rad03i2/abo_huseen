@@ -32,6 +32,11 @@ test("private project chat, idempotent sending, unread counts and personal payme
    await communicate(sql,maher,send);
    r=await communicate(sql,manager,{project:p,action:"comm"});
    assert.equal(r.messages.length,1);assert.equal(r.chatUnread,1);assert.equal(r.unread,1);assert.equal(r.messages[0].name,"ماهر");
+   const separated=await communicate(sql,manager,{project:p,action:"comm",args:{splitInbox:true}});
+   assert.equal(separated.unread,0);assert.equal(separated.chatUnread,1);assert.equal(separated.notices.length,0);
+   assert.equal(separated.deviceNotices[0].kind,"chat");
+   await communicate(sql,manager,{project:p,action:"commRead",args:{splitInbox:true,through:r.notices[0].seq}});
+   assert.equal((await communicate(sql,manager,{project:p,action:"comm"})).unread,1);
    r=await communicate(sql,manager,{project:p,action:"chatRead",args:{through:r.messages[0].seq}});
    assert.equal(r.chatUnread,0);assert.equal(r.unread,0);
    await publishNotices(sql,{projects:[{id:p,name:"مجمع",owner:"أبو حسين",currency:"د.ع"}]},manager,{
