@@ -80,7 +80,7 @@ export function generated() {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
   for (;;) {
     const s = Array.from(
-      { length: 8 },
+      { length: 10 },
       () => alphabet[randomInt(alphabet.length)],
     ).join("");
     if (/[A-Z]/.test(s) && /[a-z]/.test(s) && /[0-9]/.test(s)) return s;

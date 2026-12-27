@@ -6,13 +6,13 @@ import {serve} from "../supabase/functions/sijil/service.mjs";
 import {firstName,generated,freeName} from "../supabase/functions/sijil/accounts.mjs";
 import {today} from "../supabase/functions/sijil/rules.mjs";
 
-test("Arabic first name, alphabetic collision suffixes and eight characters",async()=>{
+test("Arabic first name, alphabetic collision suffixes and ten characters",async()=>{
   assert.equal(firstName(" أَحْمَد محمود أحمد "),"ahmed");
   assert.equal(firstName("طه محمد"),"taha");
   assert.equal(firstName("مَاهِر علي"),"maher");
   assert.equal(firstName("رضوان"),"radwan");
   assert.equal(await freeName({taken:async n=>n.length<=6},"أحمد"),"ahmedaa");
-  for(let n=0;n<100;n++)assert.match(generated(),/^(?=.*[A-Z])(?=.*[a-z])(?=.*\d)[A-Za-z0-9]{8}$/);
+  for(let n=0;n<100;n++)assert.match(generated(),/^(?=.*[A-Z])(?=.*[a-z])(?=.*\d)[A-Za-z0-9]{10}$/);
 });
 
 async function fixture(){
@@ -103,4 +103,33 @@ test("supervisor scope is enforced by service even for forged manager actions",a
   await assert.rejects(run(u,a,"portrait",{photo:"invalid"}));
   await run(manager,a,"setAccess",{username:"lead",enabled:false});
   await assert.rejects(run(u,a,"read"),/انتهت/);
+});
+
+test("worker credentials meet the ten-character policy on creation and reissue",async()=>{
+  const {run,login,manager,project,store}=await fixture();
+  const site=await project("موقع تجريبي");
+  const policy=/^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])[A-Za-z0-9]{10}$/;
+  const create=store.create, update=store.password;
+  store.create=async(name,worker,org,pwd)=>{
+    assert.ok(policy.test(pwd),"Auth would reject the generated password");
+    return create(name,worker,org,pwd);
+  };
+  store.password=async(user,pwd)=>{
+    assert.ok(policy.test(pwd),"Auth would reject the replacement password");
+    return update(user,pwd);
+  };
+  const {worker}=await run(manager,site,"createWorker",{name:"عامل",standard:480});
+  const share=()=>run(manager,site,"shareLogin",{worker});
+  const original=await share();
+  const session=await login(original.username,original.password,"worker");
+  assert.ok(session.token);
+  await run(manager,site,"issueWorker",{worker});
+  const replacement=await share();
+  assert.equal(replacement.username,original.username);
+  assert.ok(policy.test(replacement.password));
+  assert.ok(original.password!==replacement.password);
+  assert.ok((await login(original.username,original.password,"worker")).error);
+  await assert.rejects(run(session,site,"read"),/انتهت/);
+  assert.ok((await login(replacement.username,replacement.password,"worker")).token);
+  assert.ok((await share()).password===replacement.password);
 });
