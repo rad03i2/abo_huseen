@@ -20,6 +20,21 @@ class FakeTransport implements Transport {
 }
 
 void main() {
+  test('APK caption has credentials and one clickable worker link', () {
+    final caption = invitationText('عامل', {
+      'username': 'worker-test',
+      'password': 'fake-example',
+      'code': testCode,
+    }, attach: true);
+    expect(caption, contains('worker-test'));
+    expect(caption, contains('fake-example'));
+    expect(
+      caption.split('\n').where((x) => x.startsWith('https://')).single,
+      '$workerEntry$testCode',
+    );
+    expect(caption, isNot(contains('انسخ')));
+    expect(caption, isNot(contains('github.com')));
+  });
   testWidgets('A legacy account requires explicit consent before any change', (
     t,
   ) async {
@@ -98,6 +113,10 @@ void main() {
         find.text(qr ? 'عرض باركود الدخول' : 'مشاركة معلومات الدخول'),
       );
       await t.pumpAndSettle();
+      if (!qr) {
+        expect(find.text('مشاركة مع تطبيق العامل'), findsOneWidget);
+        expect(find.textContaining('نسخ الشرح'), findsNothing);
+      }
       final target = find.text(
         qr ? 'مشاركة صورة الباركود' : 'البيانات ورابطا الدخول والتنزيل',
       );
@@ -113,6 +132,7 @@ void main() {
         expect(args['text'], isNot(contains('fake-example')));
       } else {
         expect(args['attach'], false);
+        expect(args.containsKey('copyCaption'), isFalse);
         expect(args['text'], contains('fake-example'));
         expect(args['text'], contains('/sijil-worker.apk'));
       }

@@ -125,43 +125,17 @@ open class SijilActivity : FlutterActivity() {
         catch (e: Exception) { picking = null; throw e }
     }
 
-    private fun copyCaption(text: String) {
-        val clipboard = requireNotNull(getSystemService(ClipboardManager::class.java))
-        val label = "sijil-" + UUID.randomUUID()
-        val clip = ClipData.newPlainText(label, text)
-        if (android.os.Build.VERSION.SDK_INT >= 24) {
-            clip.description.extras = android.os.PersistableBundle().apply {
-                putBoolean("android.content.extra.IS_SENSITIVE", true)
-            }
-        }
-        clipboard.setPrimaryClip(clip)
-        // Android limits clipboard access to the foreground app. Only remove our own item.
-        captionLabel = label
-        captionUntil = android.os.SystemClock.elapsedRealtime() + 120000L
-        window.decorView.postDelayed({ clearCaption() }, 120100L)
-    }
-    private var captionLabel: String? = null
-    private var captionUntil = 0L
-    private fun clearCaption() {
-        val label = captionLabel ?: return
-        if (!hasWindowFocus() || android.os.SystemClock.elapsedRealtime() < captionUntil) return
-        runCatching {
-            val clipboard = requireNotNull(getSystemService(ClipboardManager::class.java))
-            if (clipboard.primaryClipDescription?.label == label) {
-                if (android.os.Build.VERSION.SDK_INT >= 28) clipboard.clearPrimaryClip()
-                else clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
-            }
-            captionLabel = null
-        }
-    }
-
     private fun shareLogin(args:Map<*,*>){
         require(packageName=="iq.sijil.manager")
         val number=args["number"] as String
         require(number.isEmpty()||number.matches(Regex("[1-9][0-9]{7,14}")))
-        val intent=Intent(Intent.ACTION_SEND).apply{
-            type="text/plain"
-            putExtra(Intent.EXTRA_TEXT,args["text"] as String)
+        val text = args["text"] as String
+        val intent = if (args["attach"] == true) {
+            val name = updateName(args["pkg"] as String)
+            apkShareIntent(Uri.parse("content://$packageName.updates/$name"), text)
+        } else Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
             val png = args["png"] as? ByteArray
             if (png != null) {
                 val uri = InviteProvider.grant(this@SijilActivity, png)
@@ -169,21 +143,15 @@ open class SijilActivity : FlutterActivity() {
                 putExtra(Intent.EXTRA_STREAM, uri)
                 clipData = ClipData.newUri(contentResolver, "sijil-qr", uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } else if(args["attach"]==true){
-                if (args["copyCaption"] == true) copyCaption(args["text"] as String)
-                val name=updateName(args["pkg"] as String)
-                val uri=Uri.parse("content://$packageName.updates/$name")
-                type="application/vnd.android.package-archive"
-                putExtra(Intent.EXTRA_STREAM,uri)
-                clipData=ClipData.newUri(contentResolver,name,uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }
-        if(number.isNotEmpty()){
+        if (number.isNotEmpty() || (args["attach"] == true && args["pkg"] == "iq.sijil.worker")) {
             // Some versions accept this recipient hint and some open a picker.
             for(pkg in listOf("com.whatsapp","com.whatsapp.w4b")){
                 try{
-                    startActivity(Intent(intent).setPackage(pkg).putExtra("jid","$number@s.whatsapp.net"))
+                    val share = Intent(intent).setPackage(pkg)
+                    if (number.isNotEmpty()) share.putExtra("jid", "$number@s.whatsapp.net")
+                    startActivity(share)
                     return
                 }catch(_:ActivityNotFoundException){}
             }
@@ -209,7 +177,6 @@ open class SijilActivity : FlutterActivity() {
     }
     override fun onPause(){SijilRuntime.visible=false;effects?.stopTouch();super.onPause()}
     override fun onWindowFocusChanged(hasFocus:Boolean){
-        if (hasFocus) clearCaption()
         super.onWindowFocusChanged(hasFocus)
         mutePlatformClick()
         if(!hasFocus)effects?.stopTouch()

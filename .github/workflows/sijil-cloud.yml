@@ -1,7 +1,7 @@
 name: Sijil Supabase Android
 on:
   push:
-    branches: [sijil-cloud-android, fix/reliable-android-updates, feature/site-accounts, feature/worker-qr]
+    branches: [sijil-cloud-android, fix/reliable-android-updates, feature/site-accounts, feature/worker-qr, fix/whatsapp-worker-caption]
     paths-ignore: ["**/*.md"]
   workflow_dispatch:
 permissions:
@@ -191,4 +191,4 @@ jobs:
           fi
           grep -Fx "version: $version" apps/worker/pubspec.yaml
           python3 tools/update_manifest.py "$tag" dist > dist/sijil-update.json
-          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk dist/sijil-update.json --target "$GITHUB_SHA" --title "Sijil $version" --notes "الدخول السريع للعامل برابط أو باركود لمرة واحدة، وقراءة الباركود بالكاميرا أو من صورة. مشاركة بيانات الدخول مع رابط تنزيل أو مع ملف التطبيق ولصق الشرح عند الحاجة. ثبّت ملف تطبيقك فوق النسخة الحالية دون حذفها." --latest
+          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk dist/sijil-update.json --target "$GITHUB_SHA" --title "Sijil $version" --notes "تجهيز ملف تطبيق العامل وبيانات الدخول والرابط معاً في طلب مشاركة واحد دون نسخ كلمة المرور إلى الحافظة. راجع المعاينة قبل الإرسال. ثبّت ملف تطبيقك فوق النسخة الحالية دون حذفها." --latest

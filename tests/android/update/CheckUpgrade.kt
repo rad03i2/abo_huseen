@@ -1,6 +1,9 @@
 package iq.sijil.common
 
 import android.app.Instrumentation
+import android.content.Intent
+import android.net.Uri
+import android.os.Parcel
 import android.content.ContextWrapper
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
@@ -21,6 +24,30 @@ class CheckUpgrade : Instrumentation() {
         val result = Bundle()
         try {
             val role = args.getString("role")!!
+            if (role == "manager") {
+                // Exercise Android's IPC serialization without opening any real conversation.
+                val text = "مستخدم اختباري\nكلمة مؤقتة\nhttps://example.invalid/#test"
+                val uri = Uri.parse("content://iq.sijil.manager.updates/sijil-worker.apk")
+                val parcel = Parcel.obtain()
+                try {
+                    apkShareIntent(uri, text).writeToParcel(parcel, 0)
+                    parcel.setDataPosition(0)
+                    val received = Intent.CREATOR.createFromParcel(parcel)
+                    check(received.action == Intent.ACTION_SEND)
+                    check(received.type == "application/vnd.android.package-archive")
+                    check(received.getStringExtra(Intent.EXTRA_TEXT) == text)
+                    check(received.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) == uri)
+                    val clip = checkNotNull(received.clipData)
+                    check(clip.itemCount == 1)
+                    check(clip.getItemAt(0).uri == uri)
+                    check(clip.getItemAt(0).text.toString() == text)
+                    check(received.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+                    check(received.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION == 0)
+                    result.putString("workerAttachment", "one-item-caption-and-apk")
+                } finally {
+                    parcel.recycle()
+                }
+            }
             val version = args.getString("version")!!
             val sha = args.getString("sha")!!
             val bytes = args.getString("bytes")!!.toLong()

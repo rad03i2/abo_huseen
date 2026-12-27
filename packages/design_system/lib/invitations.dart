@@ -21,12 +21,19 @@ String invitationText(String name, RowData data, {required bool attach}) {
   if (code is! String || !_codePattern.hasMatch(code)) {
     throw 'تعذّر إنشاء رابط الدخول';
   }
+  if (attach) {
+    return [
+      'تطبيق العامل • $name',
+      'اسم المستخدم  ${data["username"]}',
+      'كلمة المرور  ${data["password"]}',
+      'بعد التثبيت، اضغط للدخول مرة واحدة خلال 30 دقيقة',
+      '$workerEntry$code',
+    ].join('\n');
+  }
   return [
     'هلا $name، هذه بيانات دخولك لتطبيق العامل',
-    if (!attach) ...[
-      'تنزيل التطبيق',
-      '$_releases/latest/download/sijil-worker.apk',
-    ],
+    'تنزيل التطبيق',
+    '$_releases/latest/download/sijil-worker.apk',
     '',
     'بعد التثبيت اضغط للدخول مرة واحدة خلال 30 دقيقة',
     '$workerEntry$code',

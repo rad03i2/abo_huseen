@@ -331,7 +331,6 @@ class _ShareAccessState extends State<_ShareAccess> {
         'number': phone,
         'text': text,
         'attach': attach,
-        'copyCaption': attach && widget.worker,
       });
       if (mounted) Navigator.pop(context);
     } catch (e) {
@@ -376,22 +375,20 @@ class _ShareAccessState extends State<_ShareAccess> {
               sub(label),
             ] else ...[
               if (widget.worker) ...[
-                button('البيانات ورابطا الدخول والتنزيل', () => send(false)),
+                button('مشاركة مع تطبيق العامل', () => send(true)),
                 small,
                 sub(
-                  'رسالة واحدة. رابط الدخول لمرة واحدة خلال 30 دقيقة، وإصدار رابط جديد يلغي السابق.',
+                  'تحقّق من ظهور بيانات الدخول والرابط مع ملف APK في واتساب قبل الإرسال. إذا غاب الشرح، ارجع واختر مشاركة الروابط.',
                 ),
-                const Divider(height: 32),
-                strong('إرفاق ملف التطبيق'),
-                small,
-                sub(
-                  'سننسخ بيانات الدخول والرابط إلى الحافظة. إذا ترك واتساب الشرح فارغاً، الصقها في «إضافة شرح توضيحي» قبل الإرسال.',
-                ),
-                small,
+                const Divider(height: 24),
                 button(
-                  'نسخ الشرح ومشاركة ملف APK',
-                  () => send(true),
+                  'البيانات ورابطا الدخول والتنزيل',
+                  () => send(false),
                   outline: true,
+                ),
+                small,
+                sub(
+                  'رابط الدخول لمرة واحدة خلال 30 دقيقة. إصدار رابط جديد يلغي السابق.',
                 ),
               ] else ...[
                 button('مشاركة مع تطبيق المدير', () => send(true)),
