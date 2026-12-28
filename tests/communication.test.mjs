@@ -9,16 +9,19 @@ test("private project chat, idempotent sending, unread counts and personal payme
  const db=new PGlite();
  const sql=async(parts,...params)=>{
    const query=parts.map((p,i)=>i? "$"+i+p:p).join("");
-   return (await db.query(query,params.map(p=>Array.isArray(p)?"{"+p.join(",")+"}":p))).rows;
+   // Like postgres.js, encode values bound directly as jsonb. Already serialized
+   // JSON should be bound as text and cast on the database side.
+   return (await db.query(query,params.map((p,i)=>parts[i+1].startsWith("::jsonb")
+     ? JSON.stringify(p) : Array.isArray(p)?"{"+p.join(",")+"}":p))).rows;
  };
  try{
    await db.exec("create role anon;create role authenticated;create schema auth;create table auth.users(id uuid primary key);create function auth.uid() returns uuid language sql as $$select null::uuid$$;create function auth.jwt() returns jsonb language sql as $$select '{}'::jsonb$$;");
    for(const file of ["20261201000000_sijil.sql","20261201000001_changes.sql","20261220000003_communication.sql","20261228000001_chat_access.sql"])await db.exec(await readFile("supabase/migrations/"+file,"utf8"));
    const org=id(),p=id(),w1=id(),w2=id(),m=id(),u1=id(),u2=id(),other=id(),otherOrg=id();
    await sql`insert into sijil.organizations values(${org},'test'),(${otherOrg},'other')`;
-   await sql`insert into sijil.projects values(${org},${p},${JSON.stringify({name:"مجمع",owner:"أبو حسين",currency:"د.ع"})}::jsonb)`;
+   await sql`insert into sijil.projects values(${org},${p},${JSON.stringify({name:"مجمع",owner:"أبو حسين",currency:"د.ع"})}::text::jsonb)`;
    for(const [w,name,code] of [[w1,"ماهر","W1001"],[w2,"طه","W1002"]]){
-    await sql`insert into sijil.workers values(${org},${w},${JSON.stringify({name,code})}::jsonb)`;
+    await sql`insert into sijil.workers values(${org},${w},${JSON.stringify({name,code})}::text::jsonb)`;
     await sql`insert into sijil.assignments values(${org},${p},${w})`;
    }
    for(const [uid,o,worker,name] of [[m,org,null,"manager"],[u1,org,w1,"maher"],[u2,org,w2,"taha"],[other,otherOrg,null,"foreign"]]){
@@ -46,9 +49,9 @@ test("private project chat, idempotent sending, unread counts and personal payme
    assert.equal(isolated.notices.some(n=>n.title==="سلفة جديدة"),false);
    const lead=id(), leadUser={uid:lead,org,name:"lead"};
    await sql`insert into auth.users values(${lead})`;
-   await sql`insert into sijil.memberships(uid,org,username,security_state) values(${lead},${org},'lead',${JSON.stringify({supervisor:true,sites:[id()],sessions:[]})}::jsonb)`;
+   await sql`insert into sijil.memberships(uid,org,username,security_state) values(${lead},${org},'lead',${JSON.stringify({supervisor:true,sites:[id()],sessions:[]})}::text::jsonb)`;
    await assert.rejects(communicate(sql,leadUser,{project:p,action:"comm"}),/لا صلاحية/);
-   await sql`update sijil.memberships set security_state=${JSON.stringify({display:"مشرف",supervisor:true,sites:[p],photo:"fixture",sessions:[]})}::jsonb where uid=${lead}`;
+   await sql`update sijil.memberships set security_state=${JSON.stringify({display:"مشرف",supervisor:true,sites:[p],photo:"fixture",sessions:[]})}::text::jsonb where uid=${lead}`;
    const msg=await communicate(sql,leadUser,{project:p,action:"chatSend",args:{key:id(),message:"رسالة اختبار"}});
    assert.equal(msg.messages[0].name,"مشرف");
    assert.equal(msg.messages[0].supervisor,true);
@@ -71,6 +74,7 @@ test("private project chat, idempotent sending, unread counts and personal payme
    const reply=await op(maher,"chatSend",{key:id(),message:"@طه",mentions:["طه"],reply:msgId,mediaType:"photo",media:photo});
    assert.equal(reply.messages[0].quote.message,"رسالة اختبار");
    assert.equal(reply.messages[0].media,undefined);
+   assert.deepEqual(reply.messages[0].mentions,["طه"]);
    assert.equal((await op(taha,"chatMedia",{seq:reply.messages[0].seq})).media,photo);
    await assert.rejects(op(manager,"staffMedia",{seq:reply.messages[0].seq}));
    await assert.rejects(op(taha,"chatSend",{key:id(),message:"فحص",mediaType:"voice",media:photo}));
@@ -98,6 +102,7 @@ test("private project chat, idempotent sending, unread counts and personal payme
    assert.equal((await sync(taha,third.endpoint)).incoming.length,0);
    const received=await sync(maher,guest.endpoint);
    assert.equal(received.incoming.length,1);
+   assert.deepEqual(received.incoming[0].packet,{type:"offer",value:"test"});
    assert.equal((await sync(maher,guest.endpoint,[],received.incoming[0].seq)).incoming.length,0);
    await op(maher,'chatCall',{mode:'leave',endpoint:guest.endpoint});
    assert.equal((await sync(manager,host.endpoint)).peers.length,1);

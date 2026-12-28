@@ -95,7 +95,7 @@ async function voiceRoom(sql,u,p,me,members,a,staff,relay){
    if(!peers.some(x=>x.endpoint===packet.to))continue;
    check(["offer","answer","ice"].includes(packet.type)&&typeof packet.value==="string"&&packet.value.length<=16000&&typeof packet.key==="string"&&packet.key.length<=80);
    const payload=JSON.stringify({type:packet.type,value:packet.value});
-   await sql`insert into sijil.voice_signals(source,destination,packet,nonce) values(${self.endpoint},${packet.to},${payload}::jsonb,${packet.key}) on conflict(source,nonce) do nothing`;
+   await sql`insert into sijil.voice_signals(source,destination,packet,nonce) values(${self.endpoint},${packet.to},${payload}::text::jsonb,${packet.key}) on conflict(source,nonce) do nothing`;
  }
  check(Number.isSafeInteger(through)&&through>=0);
  await sql`delete from sijil.voice_signals where destination=${self.endpoint} and (seq<=${through} or created<now()-interval '60 seconds')`;
@@ -160,7 +160,7 @@ export async function communicate(sql,u,q,secret=testSecret,relay={}){
    check(Array.isArray(names)&&names.length<=12 && names.every(n=>typeof n==="string" && message.includes("@"+n)&&members.some(x=>x.name===n)),"راجع الأسماء المشار إليها");
    const mentions=JSON.stringify([...new Set(names)]);
    const [row]=await sql`insert into sijil.chat_messages(org,project,sender,client_key,name,code,worker,message,staff,reply,mentions,media_type,media)
-    values(${u.org},${p},${u.uid},${key},${me.name},${me.code},${me.worker},${message},${staff},${reply},array(select jsonb_array_elements_text(${mentions}::jsonb)),${type},${media})
+    values(${u.org},${p},${u.uid},${key},${me.name},${me.code},${me.worker},${message},${staff},${reply},array(select jsonb_array_elements_text(${mentions}::text::jsonb)),${type},${media})
     on conflict(sender,client_key) do nothing returning seq`;
    if(row){
      const recipients=members.filter(x=>x.uid!==u.uid);
@@ -171,7 +171,7 @@ export async function communicate(sql,u,q,secret=testSecret,relay={}){
      }
      await invalidate(sql,members.map(x=>x.uid));
    }else{
-     const [old]=await sql`select seq from sijil.chat_messages where sender=${u.uid} and client_key=${key} and project=${p} and staff=${staff} and message=${message} and reply is not distinct from ${reply} and media is not distinct from ${media} and to_jsonb(mentions)=${mentions}::jsonb`;
+     const [old]=await sql`select seq from sijil.chat_messages where sender=${u.uid} and client_key=${key} and project=${p} and staff=${staff} and message=${message} and reply is not distinct from ${reply} and media is not distinct from ${media} and to_jsonb(mentions)=${mentions}::text::jsonb`;
      check(old,"مفتاح الرسالة مستخدم");
    }
  }
