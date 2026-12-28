@@ -284,7 +284,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
       _ => problem,
     };
     final tone = failed ? amber : teal;
-    final pct = '${(fraction * 100).floor()}%';
+    final pct = '${(fraction * 100).toStringAsFixed(2)}%';
     return PopScope(
       canPop: !download && phase != 'verify' && phase != 'install',
       child: Dialog(

@@ -18,6 +18,7 @@ part 'ledger_cards.dart';
 part 'login.dart';
 part 'updates.dart';
 part 'communication.dart';
+part 'receipts.dart';
 part 'accounts.dart';
 part 'invitations.dart';
 
@@ -385,7 +386,19 @@ ThemeData theme() {
     iconButtonTheme: const IconButtonThemeData(
       style: ButtonStyle(enableFeedback: false),
     ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: radius(28)),
+      titleTextStyle: font(19, FontWeight.w700).copyWith(fontFamily: family),
+      contentTextStyle: font(
+        15,
+        FontWeight.w500,
+        muted,
+      ).copyWith(fontFamily: family, height: 1.6),
+    ),
     bottomSheetTheme: const BottomSheetThemeData(
+      dragHandleColor: Color(0xffcfdddc),
       backgroundColor: Colors.white,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
@@ -687,6 +700,7 @@ void page(
   String name,
   List<Widget> Function(BuildContext, StateSetter) content, {
   Session? session,
+  Widget Function(BuildContext)? action,
 }) {
   Navigator.push(
     c,
@@ -696,6 +710,7 @@ void page(
           Widget build() => Scaffold(
             appBar: AppBar(
               title: Text(name),
+              actions: [if (action != null) action(c)],
               leading: iconButton(
                 'رجوع',
                 FluentIcons.arrow_right_24_regular,
@@ -778,7 +793,12 @@ Widget hero(
   total: total,
   personName: personName,
 );
-Widget header(BuildContext c, Session s, String name) => Column(
+Widget header(
+  BuildContext c,
+  Session s,
+  String name, {
+  VoidCallback? createProject,
+}) => Column(
   crossAxisAlignment: CrossAxisAlignment.stretch,
   children: [
     Row(
@@ -786,7 +806,7 @@ Widget header(BuildContext c, Session s, String name) => Column(
         Expanded(child: title('هلا، ${s.data["display"] ?? name}')),
         countButton(
           'المحادثة الجماعية',
-          Icons.north_rounded,
+          Icons.send_rounded,
           s.chatUnread,
           () => openCommunication(c, s, true),
         ),
@@ -836,6 +856,13 @@ Widget header(BuildContext c, Session s, String name) => Column(
                             message(c, 'تعذر فتح المشروع، حاول مجدداً');
                         }
                       },
+                    ),
+                  if (createProject != null && s.data['supervisor'] != true)
+                    (
+                      'إنشاء مشروع جديد',
+                      'building_construction',
+                      'مشروع فارغ بعمال وحسابات مستقلة',
+                      createProject,
                     ),
                 ]),
               ),

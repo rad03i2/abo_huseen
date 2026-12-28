@@ -99,6 +99,25 @@ void inboxTests() {
         session.auth = {'username': 'test'};
         session.data = {
           'today': '2026-12-27',
+          'receiptLog': {
+            'items': [
+              {
+                'version': 11,
+                'action': 'postWorkerPayment',
+                'worker': 'a',
+                'date': '2026-12-27',
+                'created': '2026-12-27T09:00:00Z',
+                'lines': [
+                  {
+                    'kind': 'payment',
+                    'worker': 'a',
+                    'amount': -1500,
+                    'method': 'كاش',
+                  },
+                ],
+              },
+            ],
+          },
           'project': {'id': 'p', 'name': 'موقع تجريبي'},
           'workers': [
             {'id': 'a', 'name': 'فارس', 'code': 'W1001'},
@@ -112,7 +131,7 @@ void inboxTests() {
           ),
         );
         await t.pumpAndSettle();
-        expect(find.byIcon(Icons.north_rounded), findsOneWidget);
+        expect(find.byIcon(Icons.send_rounded), findsOneWidget);
         expect(find.textContaining('27/12'), findsOneWidget);
         await t.tap(find.byTooltip('الإشعارات'));
         await t.pumpAndSettle();
@@ -126,6 +145,12 @@ void inboxTests() {
         );
         expect(session.unread, 0);
         expect(session.chatUnread, 1);
+        await t.tap(find.text('سجل الحركات'));
+        await t.pumpAndSettle();
+        expect(find.textContaining('سند 11'), findsOneWidget);
+        await t.tap(find.textContaining('سند 11'));
+        await t.pumpAndSettle();
+        expect(find.text('كاش'), findsOneWidget);
         await t.pumpWidget(const SizedBox());
       },
     );

@@ -121,23 +121,8 @@ Widget person(BuildContext c, Session s, RowData w, {bool current = false}) {
 }
 
 Widget _workerOverview(BuildContext c, Session s, RowData w) {
-  final int b = w['balance'];
+  final int b = w['totalBalance'] ?? w['balance'];
   const light = Color(0xffc0e7df);
-  Widget amount(String label, dynamic value) => Expanded(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: font(13, FontWeight.w500, light)),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(
-            s.cash(value),
-            style: font(17, FontWeight.w700, Colors.white),
-          ),
-        ),
-      ],
-    ),
-  );
   return Container(
     padding: const EdgeInsets.fromLTRB(18, 18, 18, 12),
     decoration: BoxDecoration(
@@ -196,11 +181,6 @@ Widget _workerOverview(BuildContext c, Session s, RowData w) {
                   : 'باقي له',
               style: font(15, FontWeight.w600, light),
             ),
-            Text(
-              'لغاية ${isolate(dateDisplay(s.to))}',
-              style: font(12, FontWeight.w500, light),
-            ),
-            if (w['pending'] > 0) badge('أجر غير مكتمل', amber),
           ],
         ),
         Align(
@@ -213,49 +193,6 @@ Widget _workerOverview(BuildContext c, Session s, RowData w) {
                 32,
                 FontWeight.w700,
                 b < 0 ? const Color(0xffffdbab) : Colors.white,
-              ),
-            ),
-          ),
-        ),
-        const Divider(color: Color(0x36ffffff), height: 24),
-        Row(
-          children: [
-            amount('أجور الفترة', w['earned']),
-            Container(
-              height: 38,
-              width: 1,
-              color: const Color(0x36ffffff),
-              margin: const EdgeInsets.symmetric(horizontal: 12),
-            ),
-            amount('استلم خلال الفترة', w['received']),
-          ],
-        ),
-        gap,
-        Material(
-          color: const Color(0x20ffffff),
-          borderRadius: radius(15),
-          child: InkWell(
-            enableFeedback: false,
-            borderRadius: radius(15),
-            onTap: clicked(() => report(c, s, w['id'])),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.receipt_long_outlined,
-                    size: 20,
-                    color: Colors.white,
-                  ),
-                  const SizedBox(width: 9),
-                  Expanded(
-                    child: Text(
-                      'عرض كشف الحساب',
-                      style: font(15, FontWeight.w600, Colors.white),
-                    ),
-                  ),
-                  const Icon(Icons.chevron_left_rounded, color: Colors.white),
-                ],
               ),
             ),
           ),
@@ -371,195 +308,216 @@ void profile(BuildContext c, Session s, String id, [int tab = 0]) {
     message(c, 'تم الحفظ. حدّث القائمة لفتح الملف');
     return;
   }
-  page(c, find(s.workers, id)!['name'], (x, set) {
-    final w = find(s.workers, id);
-    if (w == null)
-      return [empty('لم يعد هذا العامل متاحاً في المشروع المختار')];
-    final day = s.savedDay(id, s.today) ?? w['day'];
-    return [
-      _workerOverview(x, s, w),
-      if (s.pendingWork.any(
-        (q) =>
-            q['project'] == s.project['id'] &&
-            (q['args']['worker'] == id ||
-                rows(q['args']['rows']).any((r) => r['worker'] == id)),
-      ))
-        link('حركات بانتظار المزامنة', () => pendingPage(x, s)),
-      small,
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _shortcut(
-            'سجّل يومية',
-            'clipboard',
-            teal,
-            () => attendance(x, s, worker: id),
-          ),
-          _shortcut(
-            'ادفع',
-            'money_bag',
-            green,
-            () => payment(x, s, worker: id),
-          ),
-          _shortcut(
-            'سلفة',
-            'receipt',
-            amber,
-            () => payment(x, s, worker: id, advance: true),
-          ),
-        ],
-      ),
-      small,
-      periods(x, s),
-      choices(
-        ['اليوميات', 'الحساب', 'الإعدادات'],
-        tab,
-        (i) => set(() => tab = i),
-      ),
-      gap,
-      if (tab == 0) ...[
-        daySummary(w),
-        section(
-          'سجل اليوميات',
-          action: badge(
-            day == null
-                ? 'اليوم غير مسجّل'
-                : dayState(day?['state']) == 'يومية سابقة'
-                ? 'اليوم مسجّل'
-                : "اليوم ${dayState(day?['state'])}",
-            day == null ? amber : teal,
-          ),
+  if (tab == 2) {
+    workerSettings(c, s, id);
+    return;
+  }
+  page(
+    c,
+    find(s.workers, id)!['name'],
+    (x, set) {
+      final w = find(s.workers, id);
+      if (w == null)
+        return [empty('لم يعد هذا العامل متاحاً في المشروع المختار')];
+      final day = s.savedDay(id, s.today) ?? w['day'];
+      return [
+        _workerOverview(x, s, w),
+        if (s.pendingWork.any(
+          (q) =>
+              q['project'] == s.project['id'] &&
+              (q['args']['worker'] == id ||
+                  rows(q['args']['rows']).any((r) => r['worker'] == id)),
+        ))
+          link('حركات بانتظار المزامنة', () => pendingPage(x, s)),
+        small,
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _shortcut(
+              'تسجيل يومية',
+              'clipboard',
+              teal,
+              () => attendance(x, s, worker: id),
+            ),
+            _shortcut(
+              'ادفع',
+              'money_bag',
+              green,
+              () => payment(x, s, worker: id),
+            ),
+            _shortcut(
+              'سلفة',
+              'receipt',
+              amber,
+              () => payment(x, s, worker: id, advance: true),
+            ),
+          ],
         ),
-        if (!rows(w['history']).any((e) => e['kind'] == 'attendance'))
-          panel([empty('لا توجد يوميات في هذه الفترة')]),
-        for (final e in rows(
-          w['history'],
-        ).where((e) => e['kind'] == 'attendance'))
-          movement(x, s, e, tap: () => inspect(x, s, e)),
-      ],
-      if (tab == 1) ...statement(x, s, w, tap: (e) => inspect(x, s, e)),
-      if (tab == 2) ...[
-        panel([
-          section('دخول تطبيق العامل', image: 'locked_with_key'),
-          infoLine(
-            'حالة الحساب',
-            w['access'],
-            icon: Icons.verified_user_outlined,
-            color: teal,
-          ),
-          if (w['username'] != null) ...[
-            infoLine(
-              'اسم المستخدم',
-              isolate(w['username']),
-              icon: Icons.person_outline_rounded,
+        small,
+        choices(['اليوميات', 'الحساب'], tab, (i) => set(() => tab = i)),
+        periods(x, s),
+        gap,
+        if (tab == 0) ...[
+          daySummary(w),
+          section(
+            'سجل اليوميات',
+            action: badge(
+              day == null
+                  ? 'اليوم غير مسجّل'
+                  : dayState(day?['state']) == 'يومية سابقة'
+                  ? 'اليوم مسجّل'
+                  : "اليوم ${dayState(day?['state'])}",
+              day == null ? amber : teal,
             ),
-            if (w['issued'] != null)
-              infoLine('تاريخ الإصدار', isolate(stamp(w['issued']))),
-          ],
+          ),
+          if (!rows(w['history']).any((e) => e['kind'] == 'attendance'))
+            panel([empty('لا توجد يوميات في هذه الفترة')]),
+          for (final e in rows(
+            w['history'],
+          ).where((e) => e['kind'] == 'attendance'))
+            movement(x, s, e, tap: () => inspect(x, s, e)),
+        ],
+        if (tab == 1) ...[
+          button('عرض كشف الحساب', () => report(x, s, id), outline: true),
           gap,
-          if (s.data['supervisor'] != true) ...[
-            if (demo)
-              button('دخول تجريبي', () => access(x, s, w))
-            else
-              ...accessControls(x, s, w, worker: true),
-          ],
-        ]),
-        gap,
-        panel([
-          workerIdentity(w),
-          if (w['phone']?.isNotEmpty == true)
-            infoLine('الهاتف', isolate(w['phone']), icon: Icons.phone_outlined),
-          if (w['start'] != null)
-            infoLine(
-              'بدء العمل',
-              isolate(dateDisplay(w['start'])),
-              icon: Icons.calendar_today_outlined,
-            ),
-          const Divider(),
-          link(
-            'تحديث الملف',
-            () => edit(
-              x,
-              s,
-              'بيانات العامل',
-              'editWorker',
-              (f) => [
-                f.input('name', 'الاسم'),
-                f.input('phone', 'الهاتف'),
-                phoneControl(f),
-                f.input('specialty', 'الاختصاص'),
-              ],
-              (f) => {...f.v, 'worker': id},
-              initial: {
-                for (final k in ['name', 'phone', 'specialty']) k: w[k],
-              },
-              save: 'حفظ البيانات',
-            ),
+          ...statement(x, s, w, tap: (e) => inspect(x, s, e)),
+        ],
+      ];
+    },
+    session: s,
+    action: (ctx) => iconButton(
+      'إعدادات العامل',
+      Icons.settings_outlined,
+      () => workerSettings(ctx, s, id),
+    ),
+  );
+}
+
+void workerSettings(BuildContext c, Session s, String id) {
+  page(c, 'إعدادات العامل', (x, set) {
+    final w = find(s.workers, id);
+    if (w == null) return [empty('لم يعد العامل متاحاً')];
+    return [
+      panel([
+        section('دخول تطبيق العامل', image: 'locked_with_key'),
+        infoLine(
+          'حالة الحساب',
+          w['access'],
+          icon: Icons.verified_user_outlined,
+          color: teal,
+        ),
+        if (w['username'] != null) ...[
+          infoLine(
+            'اسم المستخدم',
+            isolate(w['username']),
+            icon: Icons.person_outline_rounded,
           ),
-          link(
-            'أيام الدوام',
-            () => edit(
-              x,
-              s,
-              'جدول العمل في هذا المشروع',
-              'calendar',
-              (f) => [
-                f.day('date', 'من تاريخ'),
-                sub(
-                  'تُراجع الأيام المحددة عند إقفال الفترة. لا يغيّر الجدول ما سُجّل فعلاً.',
-                ),
-                for (final d in week) f.toggle(d, d),
-              ],
-              (f) => {
-                'worker': id,
-                'weekdays': [
-                  for (final (i, d) in week.indexed)
-                    if (f.v[d] == true) i,
-                ],
-              },
-              initial: {for (final d in week) d: true},
-              review: (f) => week.where((d) => f.v[d] == true).join('، '),
-            ),
-          ),
-        ]),
+          if (w['issued'] != null)
+            infoLine('تاريخ الإصدار', isolate(stamp(w['issued']))),
+        ],
         gap,
-        panel([
-          section('شروط الأجر', image: 'money_bag'),
-          for (final t in rows(w['rates']).reversed) ...[
-            infoLine(
-              'من ${isolate(dateDisplay(t['date']))}',
-              s.cash(t['day']),
-              color: teal,
-              highlight: true,
-            ),
-            infoLine(
-              'مدة الدوام',
-              isolate(clock(t['standard'])),
-              icon: Icons.schedule_rounded,
-            ),
-            if (t['extra'] != null)
-              infoLine(
-                t['factor'] == true ? 'معامل الإضافي' : 'ساعة إضافية',
-                t['factor'] == true ? "${t['extra']}٪" : s.cash(t['extra']),
-                icon: Icons.more_time_rounded,
-              ),
-            small,
-          ],
-          button('تغيير اليومية', () => newWorker(x, s, w: w), outline: true),
-        ]),
+        if (s.data['supervisor'] != true) ...[
+          if (demo)
+            button('دخول تجريبي', () => access(x, s, w))
+          else
+            ...accessControls(x, s, w, worker: true),
+        ],
+      ]),
+      gap,
+      panel([
+        workerIdentity(w),
+        if (w['phone']?.isNotEmpty == true)
+          infoLine('الهاتف', isolate(w['phone']), icon: Icons.phone_outlined),
+        if (w['start'] != null)
+          infoLine(
+            'بدء العمل',
+            isolate(dateDisplay(w['start'])),
+            icon: Icons.calendar_today_outlined,
+          ),
+        const Divider(),
         link(
-          w['archived'] == true ? 'إلغاء الأرشفة' : 'أرشفة العامل',
+          'تحديث الملف',
           () => edit(
             x,
             s,
-            'أرشفة العامل',
-            'archiveWorker',
-            (f) => [sub('سيبقى الحساب محفوظاً')],
-            (f) => {'worker': id},
-            save: 'تأكيد',
+            'بيانات العامل',
+            'editWorker',
+            (f) => [
+              f.input('name', 'الاسم'),
+              f.input('phone', 'الهاتف'),
+              phoneControl(f),
+              f.input('specialty', 'الاختصاص'),
+            ],
+            (f) => {...f.v, 'worker': id},
+            initial: {
+              for (final k in ['name', 'phone', 'specialty']) k: w[k],
+            },
+            save: 'حفظ البيانات',
           ),
         ),
-      ],
+        link(
+          'أيام الدوام',
+          () => edit(
+            x,
+            s,
+            'جدول العمل في هذا المشروع',
+            'calendar',
+            (f) => [
+              f.day('date', 'من تاريخ'),
+              sub(
+                'تُراجع الأيام المحددة عند إقفال الفترة. لا يغيّر الجدول ما سُجّل فعلاً.',
+              ),
+              for (final d in week) f.toggle(d, d),
+            ],
+            (f) => {
+              'worker': id,
+              'weekdays': [
+                for (final (i, d) in week.indexed)
+                  if (f.v[d] == true) i,
+              ],
+            },
+            initial: {for (final d in week) d: true},
+            review: (f) => week.where((d) => f.v[d] == true).join('، '),
+          ),
+        ),
+      ]),
+      gap,
+      panel([
+        section('شروط الأجر', image: 'money_bag'),
+        for (final t in rows(w['rates']).reversed) ...[
+          infoLine(
+            'من ${isolate(dateDisplay(t['date']))}',
+            s.cash(t['day']),
+            color: teal,
+            highlight: true,
+          ),
+          infoLine(
+            'مدة الدوام',
+            isolate(clock(t['standard'])),
+            icon: Icons.schedule_rounded,
+          ),
+          if (t['extra'] != null)
+            infoLine(
+              t['factor'] == true ? 'معامل الإضافي' : 'ساعة إضافية',
+              t['factor'] == true ? "${t['extra']}٪" : s.cash(t['extra']),
+              icon: Icons.more_time_rounded,
+            ),
+          small,
+        ],
+        button('تغيير اليومية', () => newWorker(x, s, w: w), outline: true),
+      ]),
+      link(
+        w['archived'] == true ? 'إلغاء الأرشفة' : 'أرشفة العامل',
+        () => edit(
+          x,
+          s,
+          'أرشفة العامل',
+          'archiveWorker',
+          (f) => [sub('سيبقى الحساب محفوظاً')],
+          (f) => {'worker': id},
+          save: 'تأكيد',
+        ),
+      ),
     ];
   }, session: s);
 }
@@ -646,7 +604,7 @@ void attendance(
     return;
   }
   // The day snapshot is independent of the currently selected reporting period.
-  String selected = date ?? s.today;
+  final selected = date ?? s.today;
   RowData? snapshot;
   bool loading = true;
   String? loadError;
@@ -658,7 +616,7 @@ void attendance(
     f.set(() {
       loading = true;
       loadError = null;
-      selected = d;
+
       existing.clear();
       snapshot = null;
       for (final w in people) {
@@ -908,67 +866,7 @@ void attendance(
           sub('لن تُحفظ يوميات: ${missing(f).join('، ')}', amber),
       ],
     ),
-    done: (_) {
-      if (c.mounted) attendanceSaved(c, s, people, selected);
-    },
-  );
-}
-
-void attendanceSaved(
-  BuildContext c,
-  Session s,
-  List<RowData> people,
-  String day,
-) {
-  final result = s.attendanceView(day);
-  page(
-    c,
-    'اليوميات المحفوظة',
-    (x, _) => [
-      panel([
-        section(dailyDate(day), image: 'spiral_calendar'),
-        sub(s.project['name']),
-      ]),
-      gap,
-      FutureBuilder<RowData>(
-        future: result,
-        builder: (x, snap) {
-          if (snap.hasError) return sub('تعذر تحميل اليوميات المحفوظة', red);
-          if (!snap.hasData) return const LinearProgressIndicator();
-          final workers = rows(snap.data!['workers']);
-          return Column(
-            children: [
-              for (final w in people)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 9),
-                  child: panel([
-                    workerIdentity(
-                      w,
-                      trailing: badge(
-                        dayState(
-                          rows(find(workers, w['id'])?['history'])
-                              .where(
-                                (e) =>
-                                    e['kind'] == 'attendance' &&
-                                    e['date'] == day,
-                              )
-                              .firstOrNull?['state'],
-                        ),
-                      ),
-                    ),
-                    for (final e
-                        in rows(find(workers, w['id'])?['history']).where(
-                          (e) => e['kind'] == 'attendance' && e['date'] == day,
-                        ))
-                      movement(x, s, e, tap: () => inspect(x, s, e)),
-                  ]),
-                ),
-            ],
-          );
-        },
-      ),
-      button('رجوع', () => Navigator.pop(x), outline: true),
-    ],
-    session: s,
+    save: 'حفظ',
+    confirmTitle: 'تأكيد اليومية',
   );
 }

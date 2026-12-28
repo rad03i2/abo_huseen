@@ -691,6 +691,7 @@ class Session extends ChangeNotifier {
           'from': a,
           'to': b,
           'skip': 0,
+          'withLog': true,
         });
       } catch (e) {
         if (e != disconnected || cached == null) rethrow;

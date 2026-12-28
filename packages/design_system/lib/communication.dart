@@ -7,7 +7,20 @@ Widget countButton(String label, IconData icon, int count, VoidCallback run) =>
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          iconButton(label, icon, run),
+          if (icon == Icons.send_rounded)
+            IconButton(
+              tooltip: label,
+              onPressed: clicked(run),
+              icon: Transform.rotate(
+                angle: -.67,
+                child: const Icon(
+                  Icons.send_rounded,
+                  textDirection: TextDirection.ltr,
+                ),
+              ),
+            )
+          else
+            iconButton(label, icon, run),
           if (count > 0)
             Positioned(
               top: 0,
@@ -277,125 +290,6 @@ class _CommunicationState extends State<_Communication> {
     );
   }
 
-  String date(RowData e) => stamp(e['created']).substring(0, 10);
-  Widget notice(RowData e, bool newDay) {
-    final d = date(e);
-    final today = baghdad;
-    final label = d == today
-        ? 'اليوم'
-        : d == shift(today, -1)
-        ? 'أمس'
-        : prettyDay(d);
-    final worker = e['worker'] == null ? null : find(s.workers, e['worker']);
-    final (glyph, tint) = switch (e['kind']) {
-      'attendance' => (Icons.event_available_rounded, teal),
-      'request' => (Icons.assignment_ind_outlined, const Color(0xff57529a)),
-      'payment' || 'return' => (Icons.account_balance_wallet_outlined, green),
-      'profile' => (Icons.person_outline_rounded, amber),
-      _ => (Icons.receipt_long_rounded, teal),
-    };
-    final body = s.hidden ? 'المبالغ مخفية' : '${e['body']}';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (newDay)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
-            child: Row(
-              children: [
-                Text(label, style: font(15, FontWeight.w700, teal)),
-                const SizedBox(width: 12),
-                const Expanded(child: Divider()),
-                const SizedBox(width: 12),
-                sub(isolate(dateDisplay(d))),
-              ],
-            ),
-          ),
-        Material(
-          color: Colors.white,
-          shape: RoundedRectangleBorder(
-            side: const BorderSide(color: line),
-            borderRadius: radius(21),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            enableFeedback: false,
-            onTap: clicked(
-              () => showDialog<void>(
-                context: context,
-                builder: (x) => AlertDialog(
-                  title: strong('${e['title']}'),
-                  content: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(body),
-                        gap,
-                        sub(isolate(stamp(e['created']))),
-                      ],
-                    ),
-                  ),
-                  actions: [link('إغلاق', () => Navigator.pop(x))],
-                ),
-              ),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (worker != null)
-                    ClipOval(child: workerAvatar(worker, 46))
-                  else
-                    CircleAvatar(
-                      radius: 23,
-                      backgroundColor: tint.withValues(alpha: .1),
-                      child: Icon(glyph, color: tint, size: 23),
-                    ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '${e['title']}',
-                                style: font(16, FontWeight.w700),
-                              ),
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              isolate(stamp(e['created']).substring(11)),
-                              style: font(12, FontWeight.w500, muted),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          body,
-                          style: font(
-                            14,
-                            FontWeight.w500,
-                            muted,
-                          ).copyWith(height: 1.65),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        small,
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext c) {
     final pending = chat
@@ -425,6 +319,7 @@ class _CommunicationState extends State<_Communication> {
           ],
         ),
         actions: [
+          if (!chat && valid) link('سجل الحركات', () => openReceipts(c, s)),
           if (chat)
             iconButton('تحديث', Icons.refresh_rounded, () => unawaited(load())),
         ],
@@ -484,11 +379,13 @@ class _CommunicationState extends State<_Communication> {
                                     )
                                   : (chat
                                         ? bubble(all[i])
-                                        : notice(
+                                        : _inboxCard(
+                                            c,
+                                            s,
                                             all[i],
                                             i == 0 ||
-                                                date(all[i - 1]) !=
-                                                    date(all[i]),
+                                                _inboxDay(all[i - 1]) !=
+                                                    _inboxDay(all[i]),
                                           ));
                             },
                           ),
@@ -531,7 +428,13 @@ class _CommunicationState extends State<_Communication> {
                                         color: Colors.white,
                                       ),
                                     )
-                                  : const Icon(Icons.north_rounded),
+                                  : Transform.rotate(
+                                      angle: -.67,
+                                      child: const Icon(
+                                        Icons.send_rounded,
+                                        textDirection: TextDirection.ltr,
+                                      ),
+                                    ),
                             ),
                           ],
                         ),
@@ -542,4 +445,130 @@ class _CommunicationState extends State<_Communication> {
       ),
     );
   }
+}
+
+String _inboxDay(RowData e) => stamp(e['created']).substring(0, 10);
+Widget _inboxCard(
+  BuildContext context,
+  Session s,
+  RowData e,
+  bool newDay, {
+  VoidCallback? open,
+}) {
+  final d = _inboxDay(e);
+  final today = baghdad;
+  final label = d == today
+      ? 'اليوم'
+      : d == shift(today, -1)
+      ? 'أمس'
+      : prettyDay(d);
+  final worker = e['worker'] == null ? null : find(s.workers, e['worker']);
+  final (glyph, tint) = switch (e['kind']) {
+    'attendance' => (Icons.event_available_rounded, teal),
+    'request' => (Icons.assignment_ind_outlined, const Color(0xff57529a)),
+    'payment' || 'return' => (Icons.account_balance_wallet_outlined, green),
+    'profile' => (Icons.person_outline_rounded, amber),
+    _ => (Icons.receipt_long_rounded, teal),
+  };
+  final body = s.hidden ? 'المبالغ مخفية' : '${e['body']}';
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (newDay)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
+          child: Row(
+            children: [
+              Text(label, style: font(15, FontWeight.w700, teal)),
+              const SizedBox(width: 12),
+              const Expanded(child: Divider()),
+              const SizedBox(width: 12),
+              sub(isolate(dateDisplay(d))),
+            ],
+          ),
+        ),
+      Material(
+        color: Colors.white,
+        shape: RoundedRectangleBorder(
+          side: const BorderSide(color: line),
+          borderRadius: radius(21),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          enableFeedback: false,
+          onTap: clicked(
+            open ??
+                () => showDialog<void>(
+                  context: context,
+                  builder: (x) => AlertDialog(
+                    title: strong('${e['title']}'),
+                    content: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(body),
+                          gap,
+                          sub(isolate(stamp(e['created']))),
+                        ],
+                      ),
+                    ),
+                    actions: [link('إغلاق', () => Navigator.pop(x))],
+                  ),
+                ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (worker != null)
+                  ClipOval(child: workerAvatar(worker, 46))
+                else
+                  CircleAvatar(
+                    radius: 23,
+                    backgroundColor: tint.withValues(alpha: .1),
+                    child: Icon(glyph, color: tint, size: 23),
+                  ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${e['title']}',
+                              style: font(16, FontWeight.w700),
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            isolate(stamp(e['created']).substring(11)),
+                            style: font(12, FontWeight.w500, muted),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        body,
+                        style: font(
+                          14,
+                          FontWeight.w500,
+                          muted,
+                        ).copyWith(height: 1.65),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      small,
+    ],
+  );
 }

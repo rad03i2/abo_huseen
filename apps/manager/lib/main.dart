@@ -1,8 +1,10 @@
+import "package:flutter/services.dart";
 import 'package:flutter/material.dart';
 import 'package:design_system/design_system.dart';
 part 'work.dart';
 part 'team.dart';
 part 'finance.dart';
+part 'payment.dart';
 part 'settings.dart';
 
 void main() => runApp(app(Session(true)));
@@ -83,7 +85,7 @@ List<Widget> home(BuildContext c, Session s, VoidCallback finance) {
   final missing = all.where((w) => day(w) == null).length;
   final absent = all.where((w) => day(w)?['state'] == 'غياب').length;
   return [
-    header(c, s, s.project['owner']),
+    header(c, s, s.project['owner'], createProject: () => setup(c, s)),
     periods(c, s),
     small,
     contractHero(c, s),

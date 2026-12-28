@@ -23,22 +23,66 @@ Widget photoControl(BuildContext c, Session s) => Center(
     onPressed: clicked(() async {
       final generation = s.generation;
       try {
-        final image = await runtime.invokeMethod<String>('pickPhoto');
+        final source = await showModalBottomSheet<String>(
+          context: c,
+          showDragHandle: true,
+          useSafeArea: true,
+          builder: (x) => SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 22),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  strong('تغيير الصورة الشخصية'),
+                  gap,
+                  for (final choice in [
+                    ('camera', Icons.photo_camera_outlined, 'التقاط صورة'),
+                    (
+                      'gallery',
+                      Icons.photo_library_outlined,
+                      'اختيار من الاستوديو',
+                    ),
+                  ])
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: CircleAvatar(
+                        backgroundColor: const Color(0xffe6f4f2),
+                        child: Icon(choice.$2, color: teal),
+                      ),
+                      title: strong(choice.$3),
+                      onTap: clicked(() => Navigator.pop(x, choice.$1)),
+                      enableFeedback: false,
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+        if (source == null || !c.mounted || s.generation != generation) return;
+        final image = await runtime.invokeMethod<String>('pickPhoto', source);
         if (image == null ||
             !c.mounted ||
             !s.active ||
             generation != s.generation)
           return;
-        if (!await confirm(
+        if (!await reviewDialog(
           c,
           'تغيير الصورة',
-          'ستظهر صورتك لأعضاء فريقك في سِجلّ.',
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              profilePhoto(image, 96),
+              gap,
+              sub('ستظهر صورتك لأعضاء فريقك في سِجلّ.'),
+            ],
+          ),
           ok: 'حفظ الصورة',
         ))
           return;
         if (generation != s.generation) return;
         await s.write(s.command('portrait', {'photo': image}, s.today));
-        if (c.mounted) message(c, 'تم حفظ الصورة');
+        s.effect('payment_success');
       } catch (e) {
         if (c.mounted)
           message(c, e is String ? e : 'تعذّر حفظ الصورة، اختر صورة أخرى');
@@ -200,7 +244,7 @@ List<Widget> accessControls(
           return;
         }
       }
-      if (c.mounted) message(c, 'تم حفظ التغيير');
+      s.effect('payment_success');
     } catch (e) {
       if (c.mounted) message(c, e is String ? e : disconnected);
     }
@@ -216,6 +260,8 @@ List<Widget> accessControls(
           builder: (_) => _ShareAccess(s, u, target, worker),
         ),
       ),
+    if (worker && !disabled && u['shareable'] == true)
+      const SizedBox(height: 14),
     if (worker && !disabled && u['shareable'] == true)
       OutlinedButton.icon(
         icon: const Icon(Icons.qr_code_rounded),

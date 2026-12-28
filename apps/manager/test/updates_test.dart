@@ -186,15 +186,15 @@ void main() {
         const StandardMethodCodec().encodeMethodCall(
           const MethodCall('progress', {
             'phase': 'download',
-            'done': 63,
-            'total': 100,
+            'done': 6312,
+            'total': 10000,
           }),
         ),
         (_) {},
       );
       await t.pump();
       await t.pump(const Duration(milliseconds: 450));
-      expect(find.text('63%'), findsOneWidget);
+      expect(find.text('63.12%'), findsOneWidget);
       expect(find.textContaining('MB'), findsNothing);
       expect(find.byType(LinearProgressIndicator), findsNothing);
       pending.completeError(PlatformException(code: 'network'));

@@ -24,6 +24,7 @@ export function view(db, user, q = {}, full = false) {
     projects: allowed.map(({ id, name, archived }) => ({ id, name, archived })),
   };
   if (!p) return out;
+  if(q.withLog===true&&!full)out.receiptLog=receiptPage(db,user,p.id,q.logBefore);
   Object.assign(out, {
     from,
     to,
@@ -241,4 +242,33 @@ export function view(db, user, q = {}, full = false) {
     .sort((a, b) => b.version - a.version)
     .slice(0, limit);
   return out;
+}
+
+// Project ledger, independent of the currently selected report period.
+// Never return raw audit snapshots, account usernames or another worker's rows.
+export function receiptPage(db,user,project,before=Number.MAX_SAFE_INTEGER){
+  const {p}=scope(db,user,project);
+  check(p&&Number.isSafeInteger(before)&&before>0);
+  const byGroup=new Map(), requests=new Map();
+  for(const e of db.entries){
+    if(e.project!==p.id||!e.group||(user.worker&&e.worker!==user.worker))continue;
+    if(!byGroup.has(e.group))byGroup.set(e.group,[]);
+    const {worker,kind,type,state,amount,qty,cat,date,pending}=e;
+    byGroup.get(e.group).push({worker,kind,type,state,amount,qty,cat,date,pending,void:!!e.void,
+      ...(!user.worker?{method:e.method,note:e.note,reference:e.reference}:{})});
+  }
+  for(const r of db.requests){
+    if(r.project===p.id&&(!user.worker||r.worker===user.worker))requests.set(r.version,r);
+  }
+  const items=[];
+  for(const event of db.audit.filter(e=>e.project===p.id&&e.version<before).sort((a,b)=>b.version-a.version)){
+    const {version,action,date,created}=event;
+    const lines=byGroup.get(event.id)??[];
+    const request=requests.get(version);
+    if(request)lines.push({worker:request.worker,kind:'request',amount:request.amount,type:request.type,state:request.status});
+    if(user.worker&&!lines.length&&event.worker!==user.worker)continue;
+    if(items.length===40)return {items,more:true};
+    items.push({version,action,date,created:created??date+"T00:00:00+03:00",lines,worker:lines[0]?.worker??event.worker});
+  }
+  return {items,more:false};
 }

@@ -60,10 +60,10 @@ for role in manager worker; do
       digest=36bdd2c52431a9449aa407beddc3d67129d4152eefbea6ec21e99b9c8902fa7c
     fi
   else
-    previous=v1.6.1-build15
-    digest=77a90b75f64882d345b7f1b85a47390b2dfeef0b491bf3d31afefd48756d2e94
+    previous=v1.7.0-build16
+    digest=ae697a7e0ebd9ea7c560b7318d824d81fffaca8ee9c5672c08ad0f3c73d6c701
     if [[ "$role" == manager ]]; then
-      digest=178207e2335963efb8a15ad56afdfcc3351e5f932c2c79d277943bfde132e050
+      digest=0c3dafa83ded7aba0c0aab910a9f0fc60e5e1e606c90e85883469a1d2d56d02d
     fi
   fi
   curl -fsSL --retry 3 --max-time 105 "https://github.com/rad03i2/abo_huseen/releases/download/$previous/sijil-$role.apk" -o "$old"

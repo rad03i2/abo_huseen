@@ -33,7 +33,16 @@ void main() {
         await t.pumpWidget(
           MaterialApp(
             theme: theme(),
-            home: Scaffold(body: Builder(builder: (c) => header(c, s, 'حسن'))),
+            home: Scaffold(
+              body: Builder(
+                builder: (c) => header(
+                  c,
+                  s,
+                  'حسن',
+                  createProject: () => product.setup(c, s),
+                ),
+              ),
+            ),
           ),
         );
         expect(find.text('هلا، أحمد'), findsOneWidget);
@@ -47,6 +56,21 @@ void main() {
           manager ? findsOneWidget : findsNothing,
         );
         expect(find.text('موقع ب'), manager ? findsOneWidget : findsNothing);
+        expect(
+          find.text('إنشاء مشروع جديد'),
+          manager ? findsOneWidget : findsNothing,
+        );
+        if (manager) {
+          await t.tap(find.text('إنشاء مشروع جديد'));
+          await t.pumpAndSettle();
+          expect(find.text('اسم المجمّع'), findsOneWidget);
+          expect(
+            find.byWidgetPredicate(
+              (w) => w is TextField && w.controller?.text == 'موقع أ',
+            ),
+            findsNothing,
+          );
+        }
       },
     );
   }

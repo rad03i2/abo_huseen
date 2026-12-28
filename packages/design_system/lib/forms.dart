@@ -1,37 +1,88 @@
 part of 'design_system.dart';
 
-void message(BuildContext c, String text, {VoidCallback? action}) =>
-    ScaffoldMessenger.of(c)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(text),
-          action: action == null
-              ? null
-              : SnackBarAction(
-                  label: 'عرض الحركة',
-                  onPressed: clicked(action)!,
-                ),
-        ),
-      );
+void message(BuildContext c, String text) => ScaffoldMessenger.of(c)
+  ..hideCurrentSnackBar()
+  ..showSnackBar(
+    SnackBar(
+      content: Text(text),
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(borderRadius: radius(16)),
+    ),
+  );
+
 Future<bool> confirm(
   BuildContext c,
   String name,
   String body, {
   String ok = 'تأكيد',
-}) async =>
-    await showDialog<bool>(
-      context: c,
-      builder: (x) => AlertDialog(
-        title: strong(name),
-        content: SingleChildScrollView(child: Text(body)),
-        actions: [
-          link('إلغاء', () => Navigator.pop(x, false)),
-          button(ok, () => Navigator.pop(x, true)),
-        ],
-      ),
-    ) ??
-    false;
+}) => reviewDialog(
+  c,
+  name,
+  Text(body, style: font(15, FontWeight.w500, muted).copyWith(height: 1.65)),
+  ok: ok,
+);
+
+Future<bool> reviewDialog(
+  BuildContext c,
+  String title,
+  Widget content, {
+  String ok = 'تأكيد',
+  bool local = false,
+}) async {
+  FocusManager.instance.primaryFocus?.unfocus();
+  return await showDialog<bool>(
+        context: c,
+        builder: (x) => Dialog(
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 20,
+            vertical: 24,
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    title,
+                    style: font(20, FontWeight.w700),
+                    textAlign: TextAlign.center,
+                  ),
+                  gap,
+                  Flexible(child: SingleChildScrollView(child: content)),
+                  if (local) ...[
+                    small,
+                    sub('سيُحفظ على الهاتف لحين المزامنة', amber),
+                  ],
+                  gap,
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: button(ok, () => Navigator.pop(x, true)),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        flex: 2,
+                        child: button(
+                          'إلغاء',
+                          () => Navigator.pop(x, false),
+                          outline: true,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ) ??
+      false;
+}
+
 Widget field(
   String name,
   TextEditingController ctrl, {
@@ -241,6 +292,7 @@ Future<RowData?> edit(
   RowData Function(Draft) args, {
   RowData? initial,
   String? save,
+  String? confirmTitle,
   String Function(Draft)? review,
   void Function(RowData)? done,
   String Function(Draft)? action,
@@ -281,7 +333,11 @@ Future<RowData?> edit(
 
         Future<void> submit() async {
           if (busy) return;
+          FocusManager.instance.primaryFocus?.unfocus();
           FocusScope.of(ctx).unfocus();
+          unawaited(
+            SystemChannels.textInput.invokeMethod<void>('TextInput.hide'),
+          );
           set(() {
             busy = true;
             error = '';
@@ -302,8 +358,6 @@ Future<RowData?> edit(
                   'receiveContractorPayment',
                   'allocateExistingReceipt',
                   'refundContractorPayment',
-                  'postWorkerPayment',
-                  'recordWorkerReturn',
                   'reviewRequest',
                   'opening',
                   'expandOpening',
@@ -343,29 +397,13 @@ Future<RowData?> edit(
                 }
                 final local = s.offline || s.pendingWork.isNotEmpty;
                 if (!ctx.mounted) return;
-                final approved = reviewCard == null
-                    ? await confirm(
-                        ctx,
-                        local
-                            ? 'حفظ على الهاتف بانتظار المزامنة'
-                            : 'مراجعة واعتماد',
-                        text,
-                      )
-                    : await showDialog<bool>(
-                        context: ctx,
-                        builder: (x) => AlertDialog(
-                          title: strong(
-                            local
-                                ? 'حفظ على الهاتف بانتظار المزامنة'
-                                : 'مراجعة واعتماد',
-                          ),
-                          content: SingleChildScrollView(child: reviewCard(f)),
-                          actions: [
-                            link('رجوع', () => Navigator.pop(x, false)),
-                            button('تأكيد الحفظ', () => Navigator.pop(x, true)),
-                          ],
-                        ),
-                      );
+                final approved = await reviewDialog(
+                  ctx,
+                  confirmTitle ?? 'تأكيد الحفظ',
+                  reviewCard?.call(f) ??
+                      Text(text, style: font(15).copyWith(height: 1.65)),
+                  local: local,
+                );
                 if (approved != true || !ctx.mounted) return;
               }
               pending = s.command(
@@ -411,9 +449,21 @@ Future<RowData?> edit(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: const Color(0xffccdbda),
+                          borderRadius: radius(4),
+                        ),
+                      ),
+                    ),
                     Row(
                       children: [
-                        Expanded(child: strong(name)),
+                        Expanded(
+                          child: Text(name, style: font(20, FontWeight.w700)),
+                        ),
                         iconButton(
                           'إغلاق',
                           FluentIcons.dismiss_24_regular,
@@ -423,15 +473,22 @@ Future<RowData?> edit(
                     ),
                     Flexible(
                       child: SingleChildScrollView(
-                        child: AbsorbPointer(
-                          absorbing: busy || pending != null,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              if (s.project.isNotEmpty) sub(s.project['name']),
-                              ...fields(f),
-                              gap,
-                            ],
+                        child: ExcludeFocus(
+                          excluding: busy || pending != null,
+                          child: AbsorbPointer(
+                            absorbing: busy || pending != null,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (s.project.isNotEmpty &&
+                                    op != 'createProject' &&
+                                    op != 'postWorkerPayment' &&
+                                    op != 'recordWorkerReturn')
+                                  sub(s.project['name']),
+                                ...fields(f),
+                                gap,
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -443,7 +500,7 @@ Future<RowData?> edit(
                           ? 'جارٍ الحفظ…'
                           : pending != null
                           ? 'تحقق وأعد المحاولة'
-                          : save ?? 'مراجعة وحفظ',
+                          : save ?? 'حفظ',
                       busy ? null : submit,
                     ),
                   ],
@@ -468,30 +525,7 @@ Future<RowData?> edit(
       }),
     );
   }
-  if (result != null && c.mounted) {
-    if (result['queued'] == true) {
-      message(c, 'حُفظ على الهاتف • بانتظار المزامنة');
-      return result;
-    }
-    message(
-      c,
-      'تم الحفظ • سند ${result['version'] ?? ''}',
-      action: () => page(
-        c,
-        'تفاصيل العملية',
-        (x, _) => [
-          sub(name),
-          strong('رقم العملية ${result['version']}'),
-          sub(isolate(values['date'])),
-          for (final k in ['before', 'after', 'total', 'available'])
-            if (result[k] != null)
-              sub(
-                "${const {'before': 'قبل', 'after': 'بعد', 'total': 'القيمة', 'available': 'متاح'}[k]} • ${s.cash(result[k])}",
-              ),
-        ],
-      ),
-    );
+  if (result != null && result['queued'] != true && c.mounted)
     done?.call(result);
-  }
   return result;
 }

@@ -1,7 +1,7 @@
 name: Sijil Supabase Android
 on:
   push:
-    branches: [sijil-cloud-android, fix/reliable-android-updates, feature/site-accounts, feature/worker-qr, fix/whatsapp-worker-caption, feature/offline-work]
+    branches: [sijil-cloud-android, fix/reliable-android-updates, feature/site-accounts, feature/worker-qr, fix/whatsapp-worker-caption, feature/offline-work, feature/receipts-payments]
     paths-ignore: ["**/*.md"]
   workflow_dispatch:
 permissions:
@@ -191,4 +191,4 @@ jobs:
           fi
           grep -Fx "version: $version" apps/worker/pubspec.yaml
           python3 tools/update_manifest.py "$tag" dist > dist/sijil-update.json
-          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk dist/sijil-update.json --target "$GITHUB_SHA" --title "Sijil $version" --notes "فتح سريع من نسخة مشفّرة على الهاتف، وحفظ اليوميات والدفعات والطلبات عند انقطاع الإنترنت ثم مزامنتها. صندوق إشعارات مستقل عن المحادثات. استعرض قائمة العمال وملفاتهم بالتصميم الجديد. ثبّت التحديث فوق النسخة الحالية وافتحه أول مرة مع الإنترنت. راجع المزامنة قبل حذف التطبيق أو مسح بياناته." --latest
+          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk dist/sijil-update.json --target "$GITHUB_SHA" --title "Sijil $version" --notes "افتح سجل الحركات من الإشعارات لمراجعة السندات. شاشة دفع وسلفة جديدة، وتأكيد مختصر مع صورة العامل. الحفظ صامت مع بقاء صوت النجاح. إعدادات العامل من زر الترس، وإضافة مشروع من قائمة المشاريع. يمكنك التقاط صورة أو اختيارها من الاستوديو. ثبّت التحديث فوق النسخة الحالية." --latest

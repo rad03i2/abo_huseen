@@ -117,7 +117,24 @@ void visual(bool manager, Widget Function(Session) app) {
             .first,
       );
       await shot('worker-profile');
-      expect(find.text('سجّل يومية'), findsOneWidget);
+      expect(find.text('تسجيل يومية'), findsOneWidget);
+      expect(find.text('أجور الفترة'), findsNothing);
+      expect(find.text('الإعدادات'), findsNothing);
+      await t.tap(find.byTooltip('إعدادات العامل'));
+      await shot('worker-settings');
+      expect(find.text('دخول تطبيق العامل'), findsOneWidget);
+      await t.tap(find.byTooltip('رجوع'));
+      await t.pumpAndSettle();
+      await tap('تسجيل يومية');
+      await t.pumpAndSettle();
+      await t.tap(find.text('كامل').hitTestable().first);
+      await t.pumpAndSettle();
+      await tap('حفظ');
+      await shot('confirm-day');
+      await tap('تأكيد');
+      expect(find.text('اليوميات المحفوظة'), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.byTooltip('إعدادات العامل'), findsOneWidget);
       await t.tap(find.byTooltip('رجوع'));
       await t.pumpAndSettle();
       await t.tap(find.byTooltip('إضافة حركة'));

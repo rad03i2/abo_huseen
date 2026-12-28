@@ -53,15 +53,29 @@ open class SijilActivity : FlutterActivity() {
     private var picking:MethodChannel.Result?=null
     private fun pick(photo:Boolean,result:MethodChannel.Result){
         if(picking!=null){result.error("busy","الاختيار مفتوح",null);return}
-        val intent=if(photo) Intent(Intent.ACTION_OPEN_DOCUMENT).apply{
-            type="image/*"
-            addCategory(Intent.CATEGORY_OPENABLE)
+        val intent=if(photo) {
+            val picker=Intent("android.provider.action.PICK_IMAGES").apply { type="image/*" }
+            if(android.os.Build.VERSION.SDK_INT>=33 || picker.resolveActivity(packageManager)!=null) picker
+            else Intent(Intent.ACTION_PICK,android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
         } else Intent(Intent.ACTION_PICK).apply{
             type=android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE
         }
         picking=result
         try{startActivityForResult(intent,if(photo)826 else 825)}
         catch(e:Exception){picking=null;throw e}
+    }
+
+    private fun camera(result:MethodChannel.Result) {
+        if(picking!=null){result.error("busy","الاختيار مفتوح",null);return}
+        picking=result
+        // Only the worker build already declares CAMERA for QR scanning.
+        if(packageName=="iq.sijil.worker" && checkSelfPermission(android.Manifest.permission.CAMERA)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.CAMERA),829)
+        } else openCamera()
+    }
+    private fun openCamera() {
+        try { startActivityForResult(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE),830) }
+        catch(_:Exception){picking?.error("camera","تعذّر فتح الكاميرا",null);picking=null}
     }
 
     private fun selected(uri:Uri,photo:Boolean):String?{
@@ -82,6 +96,9 @@ open class SijilActivity : FlutterActivity() {
         val orientation=runCatching{contentResolver.openInputStream(uri)!!.use{
             android.media.ExifInterface(it).getAttributeInt("Orientation",1)
         }}.getOrDefault(1)
+        return portrait(bitmap,orientation)
+    }
+    private fun portrait(bitmap:Bitmap, orientation:Int):String {
         val side=minOf(bitmap.width,bitmap.height)
         val transform=Matrix().apply{
             setScale(160f/side,160f/side)
@@ -174,6 +191,10 @@ open class SijilActivity : FlutterActivity() {
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
         if(requestCode==822)queuePush()
+        if(requestCode==829 && picking!=null){
+            if(grantResults.firstOrNull()==android.content.pm.PackageManager.PERMISSION_GRANTED)openCamera()
+            else {picking?.error("camera","اسمح بالكاميرا أو اختر من الاستوديو",null);picking=null}
+        }
     }
     override fun onPause(){SijilRuntime.visible=false;effects?.stopTouch();super.onPause()}
     override fun onWindowFocusChanged(hasFocus:Boolean){
@@ -200,6 +221,15 @@ open class SijilActivity : FlutterActivity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==830){
+            val reply=picking?:return
+            picking=null
+            val bitmap=data?.extras?.get("data") as? Bitmap
+            if(resultCode!=RESULT_OK)reply.success(null)
+            else if(bitmap==null)reply.error("camera","تعذر قراءة الصورة",null)
+            else background(reply){portrait(bitmap,1)}
+            return
+        }
         if (requestCode == 827 || requestCode == 828) {
             val reply = picking ?: return
             picking = null
@@ -340,7 +370,8 @@ open class SijilActivity : FlutterActivity() {
             when(call.method){
               "invitePng" -> background(result) { InviteProvider.png(call.arguments as String) }
               "scanInvite" -> scan(call.arguments == "camera", result)
-              "pickPhone","pickPhoto"->pick(call.method=="pickPhoto",result)
+              "pickPhone"->pick(false,result)
+              "pickPhoto"->if(call.arguments=="camera")camera(result) else pick(true,result)
               "shareLogin"->{shareLogin(call.arguments as Map<*,*>);result.success(null)}
               "prepareShare"->{
                   val a=call.arguments as Map<*,*>
