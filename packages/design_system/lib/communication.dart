@@ -11,12 +11,9 @@ Widget countButton(String label, IconData icon, int count, VoidCallback run) =>
             IconButton(
               tooltip: label,
               onPressed: clicked(run),
-              icon: Transform.rotate(
-                angle: -.67,
-                child: const Icon(
-                  Icons.send_rounded,
-                  textDirection: TextDirection.ltr,
-                ),
+              icon: const Icon(
+                Icons.send_rounded,
+                textDirection: TextDirection.ltr,
               ),
             )
           else

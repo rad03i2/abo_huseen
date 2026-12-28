@@ -340,6 +340,7 @@ List<Widget> accessControls(
   Session s,
   RowData u, {
   required bool worker,
+  Future<AppRelease?> Function(bool manager)? releaseLookup,
 }) {
   final exists = u['username'] != null,
       disabled = worker ? u['access'] == 'موقوف' : u['disabled'] == true;
@@ -388,8 +389,7 @@ List<Widget> accessControls(
         'مشاركة معلومات الدخول',
         () => showDialog<void>(
           context: c,
-          barrierDismissible: false,
-          builder: (_) => _ShareAccess(s, u, target, worker),
+          builder: (_) => _ShareAccess(s, u, target, worker, releaseLookup),
         ),
       ),
     if (worker && !disabled && u['shareable'] == true)
@@ -443,10 +443,17 @@ List<Widget> accessControls(
 }
 
 class _ShareAccess extends StatefulWidget {
-  const _ShareAccess(this.s, this.user, this.target, this.worker);
+  const _ShareAccess(
+    this.s,
+    this.user,
+    this.target,
+    this.worker,
+    this.releaseLookup,
+  );
   final Session s;
   final RowData user, target;
   final bool worker;
+  final Future<AppRelease?> Function(bool manager)? releaseLookup;
   @override
   State<_ShareAccess> createState() => _ShareAccessState();
 }
@@ -458,6 +465,11 @@ class _ShareAccessState extends State<_ShareAccess> {
   String get phone => whatsappNumber(widget.user['phone']);
   Future<void> send(bool attach) async {
     if (busy) return;
+    if (widget.worker && phone.isEmpty) {
+      setState(() => error = 'أضف رقم هاتف صحيحاً للعامل أولاً.');
+      return;
+    }
+    final recipient = phone;
     final s = widget.s, epoch = s.generation, project = s.project['id'];
     final pkg = widget.worker ? 'iq.sijil.worker' : 'iq.sijil.manager';
     setState(() {
@@ -468,7 +480,9 @@ class _ShareAccessState extends State<_ShareAccess> {
     });
     try {
       if (attach) {
-        final release = await findUpdate(!widget.worker, current: 1);
+        final release =
+            await (widget.releaseLookup?.call(!widget.worker) ??
+                findUpdate(!widget.worker, current: 1));
         if (release == null) throw const FormatException();
         if (!mounted) return;
         _events.setMethodCallHandler((call) async {
@@ -478,7 +492,7 @@ class _ShareAccessState extends State<_ShareAccess> {
               progress = (a['done'] as num) / (a['total'] as num);
               label = a['phase'] == 'verify'
                   ? 'التحقق من التوقيع…'
-                  : 'تنزيل التطبيق • ${(progress! * 100).floor()}٪';
+                  : 'تنزيل التطبيق • ${(progress! * 100).toStringAsFixed(2)}٪';
             });
           }
         });
@@ -489,9 +503,17 @@ class _ShareAccessState extends State<_ShareAccess> {
         });
         if (!mounted || epoch != s.generation || project != s.project['id'])
           return;
+        final latest = s.workers
+            .where((w) => w['id'] == widget.user['id'])
+            .firstOrNull;
+        if (widget.worker &&
+            latest != null &&
+            whatsappNumber(latest['phone']) != recipient) {
+          throw 'تغيّر رقم العامل. افتح ملفه مجدداً.';
+        }
         await runtime.invokeMethod('shareLogin', {
           'pkg': pkg,
-          'number': phone,
+          'number': recipient,
           'attach': true,
         });
         if (mounted) Navigator.pop(context);
@@ -506,7 +528,7 @@ class _ShareAccessState extends State<_ShareAccess> {
       });
       if (!mounted || epoch != s.generation || project != s.project['id'])
         return;
-      if (whatsappNumber(data['phone']) != phone ||
+      if (whatsappNumber(data['phone']) != recipient ||
           data['username'] != widget.user['username'])
         throw 'تغيّرت بيانات المستلم. حدّث الملف وحاول مجدداً.';
       final text = invitationText(
@@ -516,7 +538,7 @@ class _ShareAccessState extends State<_ShareAccess> {
       );
       await runtime.invokeMethod('shareLogin', {
         'pkg': pkg,
-        'number': phone,
+        'number': recipient,
         'text': text,
         'attach': attach,
       });
@@ -526,6 +548,8 @@ class _ShareAccessState extends State<_ShareAccess> {
         setState(
           () => error = e is String
               ? e
+              : e is PlatformException && e.code == 'whatsapp'
+              ? 'تعذّر فتح واتساب. تأكد من تثبيته ثم حاول مجدداً.'
               : 'تعذّرت المشاركة. تحقق من اتصالك وحاول مجدداً.',
         );
     } finally {
@@ -537,24 +561,15 @@ class _ShareAccessState extends State<_ShareAccess> {
   @override
   Widget build(BuildContext c) => PopScope(
     canPop: !busy,
-    child: AlertDialog(
-      title: strong('مشاركة معلومات الدخول'),
-      content: SingleChildScrollView(
+    child: Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            strong(widget.user['name']),
-            small,
-            sub(
-              phone.isEmpty
-                  ? 'اختر جهة الاستلام بعناية عند المشاركة'
-                  : isolate('+$phone'),
-              teal,
-            ),
-            gap,
-            sub('تأكد من المحادثة والرقم قبل الإرسال.'),
-            if (error.isNotEmpty) sub(error, red),
-            gap,
+            if (error.isNotEmpty) ...[sub(error, red), gap],
             if (busy) ...[
               LinearProgressIndicator(value: progress),
               small,
@@ -564,15 +579,8 @@ class _ShareAccessState extends State<_ShareAccess> {
                 widget.worker ? 'مشاركة تطبيق العامل' : 'مشاركة تطبيق المدير',
                 () => send(true),
               ),
-              small,
-              sub('ملف التطبيق فقط'),
-              const Divider(height: 24),
-              button('مشاركة معلومات الدخول', () => send(false), outline: true),
-              small,
-              sub(
-                'اسم المستخدم وكلمة المرور ورابط دخول لمرة واحدة خلال 30 دقيقة',
-              ),
-              link('إلغاء', () => Navigator.pop(c)),
+              gap,
+              button('مشاركة بيانات الدخول', () => send(false), outline: true),
             ],
           ],
         ),

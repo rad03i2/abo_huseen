@@ -239,28 +239,114 @@ Widget _shortcut(String label, String image, Color color, VoidCallback run) =>
       ),
     );
 
-List<Widget> policy(Draft f, {bool personal = false}) {
-  final n = f.n('standard');
-  return [
-    if (personal) f.input('day', 'اليومية • فارغ لتعليق التسعير', money: true),
-    f.input('standard', 'دقائق الدوام الكامل', numeric: true),
-    sub(
-      'الأجر الجزئي يتناسب مع الدقائق. التقريب لكل مكوّن إلى أقرب دينار والنصف للأعلى.',
-    ),
-    f.toggle('factor', 'معامل الإضافي بدل سعر ثابت'),
-    f.input(
-      'extra',
-      f.v['factor'] == true
-          ? 'النسبة المئوية من سعر الساعة'
-          : 'سعر ساعة الإضافي',
-      numeric: true,
-    ),
+// Store whole minutes exactly as before; only the editor uses hours.
+String workHours(dynamic minutes) {
+  final n = number(minutes);
+  if (n == null) return '';
+  return (n / 60).toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+}
 
-    if (personal)
-      sub(
-        "كامل ${f.s.cash(estimate(f.v, n, 0))} • نصف ${f.s.cash(estimate(f.v, 0, 0, half: true))} • كامل مع ساعتين ${f.s.cash(estimate(f.v, n, 120))}",
-        teal,
+int? workMinutes(String value) {
+  final text = digits(value).trim().replaceAll('٫', '.').replaceAll(',', '.');
+  if (!RegExp(r'^\d+(\.\d{0,2})?$').hasMatch(text)) return null;
+  final h = double.tryParse(text);
+  if (h == null || h < 0.02 || h > 24) return null;
+  final m = (h * 60).round();
+  return m >= 1 && m <= 1440 ? m : null;
+}
+
+int validWorkMinutes(Draft f) {
+  final n = number(f.v['standard']);
+  if (n == null || n < 1 || n > 1440)
+    throw 'أدخل عدد ساعات اليوم من 0.02 إلى 24 ساعة.';
+  return n;
+}
+
+Widget workHoursField(Draft f) => Column(
+  crossAxisAlignment: CrossAxisAlignment.stretch,
+  children: [
+    Text('عدد ساعات اليوم', style: font(15, FontWeight.w600)),
+    small,
+    TextField(
+      key: const ValueKey('work-hours'),
+      controller: f.controllers.putIfAbsent(
+        'hours',
+        () => TextEditingController(text: workHours(f.v['standard'])),
       ),
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      textDirection: TextDirection.ltr,
+      textAlign: TextAlign.center,
+      style: font(24, FontWeight.w700, ocean),
+      decoration: const InputDecoration(
+        hintText: '8',
+        prefixIcon: Icon(Icons.schedule_rounded, color: teal),
+        suffixText: 'ساعة',
+      ),
+      onChanged: (v) => f.set(() {
+        f.dirty = true;
+        f.v['standard'] = workMinutes(v);
+      }),
+    ),
+    if (f.v['standard'] == null) sub('أدخل ساعات صحيحة حتى 24 ساعة', red),
+  ],
+);
+
+List<Widget> policy(Draft f, {bool personal = false}) {
+  final n = f.n('standard'), factor = f.v['factor'] == true;
+  final day = estimate(f.v, n, 0), half = estimate(f.v, 0, 0, half: true);
+  return [
+    if (personal) ...[
+      paymentAmount(f, key: 'day', label: 'اليومية', hint: '0'),
+      gap,
+    ],
+    workHoursField(f),
+    gap,
+    Text('أجر الساعة الإضافية', style: font(15, FontWeight.w600)),
+    small,
+    choices(['سعر ثابت', 'نسبة مئوية'], factor ? 1 : 0, (i) {
+      if ((i == 1) == factor) return;
+      f.set(() {
+        f.dirty = true;
+        f.v['factor'] = i == 1;
+        f.v['extra'] = null;
+        f.controllers['extra']?.clear();
+      });
+    }),
+    small,
+    if (factor)
+      f.input('extra', 'النسبة المئوية من أجر الساعة', numeric: true)
+    else
+      paymentAmount(f, key: 'extra', label: 'سعر الساعة الإضافية'),
+    if (personal && day != null && half != null) ...[
+      gap,
+      Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: const Color(0xffecf6f4),
+          borderRadius: radius(18),
+        ),
+        child: Row(
+          children: [
+            for (final (label, value) in [('يوم كامل', day), ('نصف يوم', half)])
+              Expanded(
+                child: Column(
+                  children: [
+                    sub(label, teal),
+                    small,
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        f.s.cash(value),
+                        style: font(19, FontWeight.w700, ocean),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    ],
   ];
 }
 
@@ -273,29 +359,34 @@ void newWorker(BuildContext c, Session s, {RowData? w}) {
     fresh ? 'createWorker' : 'setTerms',
     (f) => [
       if (fresh) ...[
+        section('بيانات العامل', image: 'role_worker'),
         f.input('name', 'اسم العامل'),
         f.input('phone', 'رقم الهاتف'),
         phoneControl(f),
-        if (!demo) sub('يمكنك الحفظ دون رقم. يُنشأ حساب العامل تلقائياً.'),
       ],
       f.day('date', fresh ? 'بدء العمل' : 'من أي تاريخ؟'),
+      gap,
+      section('الأجر والدوام', image: 'money_bag'),
       ...policy(f, personal: true),
       if (fresh) ...[
-        f.input('balance', 'رصيد سابق', money: true),
+        gap,
+        paymentAmount(f, key: 'balance', label: 'رصيد سابق • اختياري'),
         f.toggle('negative', 'الرصيد عليه'),
       ],
     ],
     (f) => {
       ...f.v,
       'worker': w?['id'],
+      'standard': validWorkMinutes(f),
       'balance': f.n('balance') * (f.v['negative'] == true ? -1 : 1),
     },
     initial: {
-      ...(w?['current'] ?? s.project['policy'] as Map).cast<String, dynamic>(),
+      ...((w?['current'] ?? s.project['policy'] ?? {'standard': 480}) as Map)
+          .cast<String, dynamic>(),
       'date': s.today,
     },
     review: (f) =>
-        "${w?['name'] ?? f.text('name')} • ${s.cash(f.v['day'])} • ${f.n('standard')} دقيقة\nيسري من ${f.date}",
+        "${w?['name'] ?? f.text('name')} • ${s.cash(f.v['day'])} • ${workHours(f.v['standard'])} ساعة\nيسري من ${f.date}",
     done: (r) {
       if (fresh && c.mounted && find(s.workers, r['worker']) != null)
         profile(c, s, r['worker'], 2);

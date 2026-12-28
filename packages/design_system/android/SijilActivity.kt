@@ -161,6 +161,19 @@ open class SijilActivity : FlutterActivity() {
         require(packageName=="iq.sijil.manager")
         val number=args["number"] as String
         require(number.isEmpty()||number.matches(Regex("[1-9][0-9]{7,14}")))
+        val whatsapp = listOf("com.whatsapp", "com.whatsapp.w4b")
+        if (number.isNotEmpty() && args["attach"] != true && args["png"] == null) {
+            val text = args["text"] as String
+            for (pkg in whatsapp) {
+                for (custom in listOf(false, true)) {
+                    try {
+                        startActivity(loginTextIntent(number, text, custom).setPackage(pkg))
+                        return
+                    } catch (_: ActivityNotFoundException) {}
+                }
+            }
+            throw ActivityNotFoundException("WhatsApp unavailable")
+        }
         val intent = if (args["attach"] == true) {
             val name = updateName(args["pkg"] as String)
             apkShareIntent(Uri.parse("content://$packageName.updates/$name"))
@@ -178,15 +191,16 @@ open class SijilActivity : FlutterActivity() {
         }
         if (number.isNotEmpty() || args["attach"] == true) {
             // Some versions accept this recipient hint and some open a picker.
-            for(pkg in listOf("com.whatsapp","com.whatsapp.w4b")){
+            for(pkg in whatsapp){
                 try{
-                    val share = Intent(intent).setPackage(pkg)
-                    if (number.isNotEmpty()) share.putExtra("jid", "$number@s.whatsapp.net")
-                    startActivity(share)
+                    startActivity(addressWhatsApp(intent, number, pkg))
                     return
                 }catch(_:ActivityNotFoundException){}
             }
         }
+        // Never hand an addressed APK or credential message to another app.
+        if (number.isNotEmpty() && args["png"] == null)
+            throw ActivityNotFoundException("WhatsApp unavailable")
         startActivity(Intent.createChooser(intent,"اختر المستلم"))
     }
 
@@ -401,7 +415,10 @@ open class SijilActivity : FlutterActivity() {
               "playVoice"->result.success(conversation.play(call.arguments as ByteArray))
               "stopVoice"->{conversation.stopPlayback();result.success(null)}
               "pickPhoto"->if(call.arguments=="camera")camera(result) else pick(true,result)
-              "shareLogin"->{shareLogin(call.arguments as Map<*,*>);result.success(null)}
+              "shareLogin"->{
+                  try { shareLogin(call.arguments as Map<*,*>); result.success(null) }
+                  catch (_: ActivityNotFoundException) { result.error("whatsapp","تعذر فتح واتساب",null) }
+              }
               "prepareShare"->{
                   val a=call.arguments as Map<*,*>
                   fun num(k:String)=(a[k] as Number).toLong()

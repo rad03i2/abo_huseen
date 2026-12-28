@@ -36,7 +36,6 @@ String invitationText(String name, RowData data, {bool manager = false}) {
   return [
     'اسم المستخدم  ${data["username"]}',
     'كلمة المرور  ${data["password"]}',
-    'دخول لمرة واحدة خلال 30 دقيقة',
     '${manager ? managerEntry : workerEntry}$code',
   ].join('\n');
 }

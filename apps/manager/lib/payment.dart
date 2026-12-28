@@ -136,17 +136,23 @@ String currencyName(Session s) =>
     ? 'دينار عراقي'
     : s.project['currency'] ?? 'دينار عراقي';
 
-Widget paymentAmount(Draft f, {bool fixed = false}) {
-  final amount = f.n('amount');
+Widget paymentAmount(
+  Draft f, {
+  bool fixed = false,
+  String key = 'amount',
+  String label = 'المبلغ',
+  String? hint,
+}) {
+  final amount = f.n(key);
   return Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Text('المبلغ', style: font(15, FontWeight.w600)),
+      Text(label, style: font(15, FontWeight.w600)),
       small,
       TextField(
-        key: const ValueKey('payment-amount'),
+        key: ValueKey(key == 'amount' ? 'payment-amount' : 'money-$key'),
         controller: f.controllers.putIfAbsent(
-          'amount',
+          key,
           () => TextEditingController(text: amount > 0 ? format(amount) : ''),
         ),
         keyboardType: TextInputType.number,
@@ -157,11 +163,11 @@ Widget paymentAmount(Draft f, {bool fixed = false}) {
         textAlign: TextAlign.center,
         onChanged: (text) => f.set(() {
           f.dirty = true;
-          f.v['amount'] = number(text);
+          f.v[key] = number(text);
         }),
         style: font(29, FontWeight.w700, ocean),
         decoration: InputDecoration(
-          hintText: '0',
+          hintText: hint ?? '0',
           hintStyle: font(28, FontWeight.w600, edge),
           suffixText: f.s.project['currency'],
           prefixIcon: const Icon(Icons.payments_outlined, color: teal),

@@ -62,6 +62,7 @@ void setup(
     ],
     (f) => {
       ...f.v,
+      if (!price) 'standard': validWorkMinutes(f),
       'options': [
         for (final t in types.keys)
           if (f.v[t] == true) t,
@@ -99,7 +100,7 @@ void setup(
       carry = f.v['old'] == true;
       return price
           ? 'اعتماد طبقة أسعار جديدة من ${f.date} دون تعديل الإنجازات السابقة؟'
-          : "${f.text('name')} • ${f.text('contractor')} • ${f.text('currency')}\nالدوام ${f.n('standard')} دقيقة";
+          : "${f.text('name')} • ${f.text('contractor')} • ${f.text('currency')}\nالدوام ${workHours(f.v['standard'])} ساعة";
     },
   );
 }

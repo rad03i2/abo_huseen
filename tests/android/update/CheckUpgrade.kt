@@ -48,10 +48,21 @@ class CheckUpgrade : Instrumentation() {
                 val uri = Uri.parse("content://iq.sijil.manager.updates/sijil-worker.apk")
                 val parcel = Parcel.obtain()
                 try {
-                    apkShareIntent(uri).writeToParcel(parcel, 0)
+                    val phone = "9647701234567"
+                    val text = "اسم المستخدم test\nكلمة المرور fake!&+#\nhttps://example.invalid/open#test"
+                    for (custom in listOf(false, true)) {
+                        val chat = loginTextIntent(phone, text, custom)
+                        check(chat.action == Intent.ACTION_VIEW)
+                        check(chat.data!!.getQueryParameter("text") == text)
+                        check(if (custom) chat.data!!.getQueryParameter("phone") == phone else chat.data!!.lastPathSegment == phone)
+                        check(!chat.hasExtra(Intent.EXTRA_STREAM))
+                    }
+                    addressWhatsApp(apkShareIntent(uri), phone, "com.whatsapp").writeToParcel(parcel, 0)
                     parcel.setDataPosition(0)
                     val received = Intent.CREATOR.createFromParcel(parcel)
                     check(received.action == Intent.ACTION_SEND)
+                    check(received.`package` == "com.whatsapp")
+                    check(received.getStringExtra("jid") == "$phone@s.whatsapp.net")
                     check(received.type == "application/vnd.android.package-archive")
                     check(!received.hasExtra(Intent.EXTRA_TEXT))
                     check(received.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) == uri)

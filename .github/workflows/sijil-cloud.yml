@@ -1,7 +1,7 @@
 name: Sijil Supabase Android
 on:
   push:
-    branches: [sijil-cloud-android, fix/reliable-android-updates, feature/site-accounts, feature/worker-qr, fix/whatsapp-worker-caption, feature/offline-work, feature/receipts-payments, feature/chat-access]
+    branches: [sijil-cloud-android, fix/reliable-android-updates, feature/site-accounts, feature/worker-qr, fix/whatsapp-worker-caption, feature/offline-work, feature/receipts-payments, feature/chat-access, fix/worker-sharing-hours]
     paths-ignore: ["**/*.md"]
   workflow_dispatch:
 permissions:
@@ -191,4 +191,4 @@ jobs:
           fi
           grep -Fx "version: $version" apps/worker/pubspec.yaml
           python3 tools/update_manifest.py "$tag" dist > dist/sijil-update.json
-          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk dist/sijil-update.json --target "$GITHUB_SHA" --title "Sijil $version" --notes "مشاركة التطبيق وبيانات الدخول كل على حدة، محادثات وردود وصور وصوت واتصال جماعي، مجموعة خاصة للمشرفين وصلاحيات قابلة للتحديد وقفل التطبيق. ثبّت فوق النسخة الحالية وافتحها أول مرة مع الإنترنت." --latest
+          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk dist/sijil-update.json --target "$GITHUB_SHA" --title "Sijil $version" --notes "مشاركة التطبيق وبيانات الدخول بزرين منفصلين وإرسالها إلى رقم العامل المحفوظ. سياسة الدوام بالساعات وإضافة عامل محسنة وتنسيق اليومية وأجر الساعة الإضافية. ثبّت فوق النسخة الحالية وافتحها أول مرة مع الإنترنت." --latest
