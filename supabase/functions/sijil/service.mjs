@@ -1,4 +1,4 @@
-import {accountChange, owner, target, shareLogin, provision} from "./accounts.mjs";
+import {accountChange, limitedAllowed, canManage, owner, target, shareLogin, provision} from "./accounts.mjs";
 import { createHash, randomBytes } from "node:crypto";
 import { apply, scope } from "./commands.mjs";
 import { view } from "./view.mjs";
@@ -43,7 +43,7 @@ async function startSession(store, q, u, token, refreshToken) {
 }
 
 async function issueInvite(store, u, q, db) {
-  owner(u);
+  check(canManage(u));
   const { worker, qr } = q.args;
   check(worker && typeof qr === "boolean");
   const account = target(db, u, q, await store.accounts(u.org));
@@ -62,14 +62,14 @@ async function issueInvite(store, u, q, db) {
 
 async function redeemInvite(store, q, code) {
   const invalid = { error: "رمز الدخول غير صالح أو انتهت صلاحيته. اطلب رمزاً جديداً من المدير." };
-  if (q.role !== "worker" || typeof code !== "string" || !/^[a-f0-9]{48}$/.test(code))
+  if (!["manager","worker"].includes(q.role) || typeof code !== "string" || !/^[a-f0-9]{48}$/.test(code))
     return invalid;
   const digest = hash(code);
   const x = await store.invitee(digest);
-  if (!x?.worker || x.supervisor || x.disabled || x.activation || !x.secretRef ||
+  if (!x || (q.role==="manager" ? (!x.supervisor || x.worker) : (!x.worker || x.supervisor)) || x.disabled || x.activation || !x.secretRef ||
       x.locked > Date.now()) return invalid;
   const key = x.qrInvite?.digest === digest ? "qrInvite" : "linkInvite";
-  if (x[key]?.digest !== digest || !(x[key].until > Date.now())) return invalid;
+  if ((x.supervisor && key!=="linkInvite") || x[key]?.digest !== digest || !(x[key].until > Date.now())) return invalid;
   const { token, refreshToken } = await loginTokens(store, x, await store.reveal(x));
   if (!token) return invalid;
   delete x[key];
@@ -174,16 +174,28 @@ export async function serve(store, q) {
     check(store.device && store.sessionId, "الإشعارات متاحة في النسخة السحابية");
     return await store.device(u, store.sessionId(q.token), op, a);
   }
-  if (["comm","chatSend","commRead","chatRead"].includes(op)) {
+  if (["comm","chatSend","commRead","chatRead","chatNames","chatCall","staffCall","chatReact","chatMedia","staffComm","staffSend","staffRead","staffNames","staffReact","staffMedia","pinVerify","pinList","pinRequest","pinSet"].includes(op)) {
     check(store.communication,"المحادثة متاحة في النسخة السحابية");
     return await store.communication(u,q);
   }
+  if(u.supervisor && u.grant==="limited")
+    check(limitedAllowed(u,op==="preview"?q.command:op),"ليست لديك صلاحية لهذا الإجراء");
   const db = await store.load(u.org);
   if (op === "version") return { version: db.version };
+  if(op==="supervisorInvite"){
+    check(!a.worker && canManage(u,true));
+    const targetUser=target(db,u,q,await store.accounts(u.org));
+    const x=targetUser && await store.find(targetUser.name);
+    check(x?.supervisor && x.org===u.org && x.uid===targetUser.uid && !x.disabled && !x.activation && x.secretRef);
+    const code=randomBytes(24).toString("hex");
+    x.linkInvite={digest:hash(code),until:Date.now()+30*60000};
+    await store.save(x);
+    return {code,username:x.name,password:await store.reveal(x),phone:x.phone};
+  }
   if (op === "workerInvite") return issueInvite(store, u, q, db);
   if (op === "shareLogin") return shareLogin(store,u,q,db);
   if (u.supervisor) {
-    check(!["assign","createProject","archiveProject","settings"].includes(op),"للمدير الأساسي فقط");
+    check(canManage(u) || !["assign","createProject","archiveProject","settings"].includes(op),"للمدير الأساسي فقط");
     scope(db,u,q.project);
   }
   if (["read", "getMyStatement", "getContractSummary", "pdf"].includes(op)) {
@@ -220,13 +232,15 @@ export async function serve(store, q) {
       };
     }
     data.supervisor=!!u.supervisor;
+    if(u.supervisor){data.grant=u.grant??"legacy";data.permissions=u.permissions??[];}
     data.display=u.display;
     data.photo=u.photo;
     if(u.worker && data.workers?.length) data.workers[0].photo=u.photo;
     if (!u.worker && (data.workers || store.protect)) {
       const accounts = await store.accounts(u.org);
       if(store.protect) data.others=[];
-      if(!u.supervisor) data.supervisors=accounts.filter(x=>x.supervisor).map(x=>({
+      if(canManage(u,true)) data.supervisors=accounts.filter(x=>x.supervisor && (!u.supervisor || (u.uid!==x.uid && x.sites?.every(id=>u.sites.includes(id))))).map(x=>({
+        grant:x.grant??"legacy",permissions:x.permissions??[],
         name:x.display,username:x.name,phone:x.phone,disabled:x.disabled,sites:x.sites,
         shareable:!!x.secretRef,photo:x.photo
       }));
@@ -234,7 +248,7 @@ export async function serve(store, q) {
         const x = accounts.find((e) => e.worker === w.id);
         w.access = status(x);
         w.photo=x?.photo;
-        if(u.supervisor) continue;
+        if(!canManage(u)) continue;
         w.shareable=!!x?.secretRef;
         w.username = x?.name;
         w.issued = x?.issued;
@@ -290,7 +304,7 @@ export async function serve(store, q) {
     );
     return previous.result;
   }
-  if (["portrait","newSupervisor","issueWorker","setAccess"].includes(op)) {
+  if (["portrait","newSupervisor","setGrant","issueWorker","setAccess"].includes(op)) {
     check(db.version===q.version,"تغيّرت البيانات، حدّث وحاول مجدداً");
     const {p}=scope(db,u,q.project);
     check(p?.id===q.project || (!p&&!q.project));
@@ -359,6 +373,10 @@ export async function serve(store, q) {
   }
   if(store.protect) check(op!=="assign","لكل موقع فريق مستقل");
   const result = apply(db, u, q);
+  if(u.supervisor && op==="createProject" && result.project){
+    u.sites=[...new Set([...u.sites,result.project])];
+    await store.save(u);
+  }
   await store.commit(db, u, key, { fingerprint, result });
   // Insert after the worker FK exists, still inside the same Postgres transaction.
   if(op==="createWorker" && store.protect)

@@ -50,8 +50,11 @@ open class SijilActivity : FlutterActivity() {
     }
     private fun progress(phase:String,done:Long,total:Long){runOnUiThread{progressChannel?.invokeMethod("progress",mapOf("phase" to phase,"done" to done,"total" to total))}}
     private var update:Update?=null
+    private val callAudio by lazy { GroupAudio(this) }
+    private val conversation by lazy { ConversationTools(this) }
+    private val gate by lazy { DeviceLock(this) }
     private var picking:MethodChannel.Result?=null
-    private fun pick(photo:Boolean,result:MethodChannel.Result){
+    private fun pick(photo:Boolean,result:MethodChannel.Result, chat:Boolean=false){
         if(picking!=null){result.error("busy","الاختيار مفتوح",null);return}
         val intent=if(photo) {
             val picker=Intent("android.provider.action.PICK_IMAGES").apply { type="image/*" }
@@ -61,7 +64,7 @@ open class SijilActivity : FlutterActivity() {
             type=android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE
         }
         picking=result
-        try{startActivityForResult(intent,if(photo)826 else 825)}
+        try{startActivityForResult(intent,if(chat)831 else if(photo)826 else 825)}
         catch(e:Exception){picking=null;throw e}
     }
 
@@ -78,7 +81,7 @@ open class SijilActivity : FlutterActivity() {
         catch(_:Exception){picking?.error("camera","تعذّر فتح الكاميرا",null);picking=null}
     }
 
-    private fun selected(uri:Uri,photo:Boolean):String?{
+    private fun selected(uri:Uri,photo:Boolean,chat:Boolean=false):String?{
         require(uri.scheme=="content")
         if(!photo){
             val column=android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
@@ -96,6 +99,18 @@ open class SijilActivity : FlutterActivity() {
         val orientation=runCatching{contentResolver.openInputStream(uri)!!.use{
             android.media.ExifInterface(it).getAttributeInt("Orientation",1)
         }}.getOrDefault(1)
+        if(chat){
+            val mat=Matrix().apply {
+                postRotate(when(orientation){3,4->180f;5,6->90f;7,8->270f;else->0f})
+                if(orientation in listOf(2,4,5,7))postScale(-1f,1f)
+            }
+            val full=Bitmap.createBitmap(bitmap,0,0,bitmap.width,bitmap.height,mat,true)
+            val out=ByteArrayOutputStream()
+            full.compress(Bitmap.CompressFormat.JPEG,84,out)
+            if(out.size()>650000){out.reset();full.compress(Bitmap.CompressFormat.JPEG,60,out)}
+            require(out.size()<=650000)
+            return android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP)
+        }
         return portrait(bitmap,orientation)
     }
     private fun portrait(bitmap:Bitmap, orientation:Int):String {
@@ -115,7 +130,7 @@ open class SijilActivity : FlutterActivity() {
     private var inviteChannel: MethodChannel? = null
     private var pendingLink: String? = null
     private fun receiveLink(source: Intent?) {
-        if (packageName != "iq.sijil.worker" || source?.action != Intent.ACTION_VIEW) return
+        if (source?.action != Intent.ACTION_VIEW) return
         val link = source.dataString?.takeIf { it.length <= 256 } ?: return
         source.data = null
         pendingLink = link
@@ -146,13 +161,12 @@ open class SijilActivity : FlutterActivity() {
         require(packageName=="iq.sijil.manager")
         val number=args["number"] as String
         require(number.isEmpty()||number.matches(Regex("[1-9][0-9]{7,14}")))
-        val text = args["text"] as String
         val intent = if (args["attach"] == true) {
             val name = updateName(args["pkg"] as String)
-            apkShareIntent(Uri.parse("content://$packageName.updates/$name"), text)
+            apkShareIntent(Uri.parse("content://$packageName.updates/$name"))
         } else Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, text)
+            putExtra(Intent.EXTRA_TEXT, args["text"] as String)
             val png = args["png"] as? ByteArray
             if (png != null) {
                 val uri = InviteProvider.grant(this@SijilActivity, png)
@@ -162,7 +176,7 @@ open class SijilActivity : FlutterActivity() {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }
-        if (number.isNotEmpty() || (args["attach"] == true && args["pkg"] == "iq.sijil.worker")) {
+        if (number.isNotEmpty() || args["attach"] == true) {
             // Some versions accept this recipient hint and some open a picker.
             for(pkg in listOf("com.whatsapp","com.whatsapp.w4b")){
                 try{
@@ -190,6 +204,7 @@ open class SijilActivity : FlutterActivity() {
     }
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        if(requestCode in 835..837)conversation.granted(requestCode,grantResults.firstOrNull()==android.content.pm.PackageManager.PERMISSION_GRANTED)
         if(requestCode==822)queuePush()
         if(requestCode==829 && picking!=null){
             if(grantResults.firstOrNull()==android.content.pm.PackageManager.PERMISSION_GRANTED)openCamera()
@@ -202,6 +217,7 @@ open class SijilActivity : FlutterActivity() {
         mutePlatformClick()
         if(!hasFocus)effects?.stopTouch()
     }
+    override fun onStop(){ callAudio.close();gate.cancel();conversation.close(); super.onStop() }
     override fun onDestroy(){
         network?.let { runCatching { getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(it) } }
         network=null
@@ -244,12 +260,12 @@ open class SijilActivity : FlutterActivity() {
             }
             return
         }
-        if(requestCode==825||requestCode==826){
+        if(requestCode==825||requestCode==826||requestCode==831){
             val reply=picking?:return
             picking=null
             val uri=data?.data
             if(resultCode!=RESULT_OK||uri==null)reply.success(null)
-            else background(reply){selected(uri,requestCode==826)}
+            else background(reply){selected(uri,requestCode!=825,requestCode==831)}
             return
         }
         val request=update?:return
@@ -347,7 +363,7 @@ open class SijilActivity : FlutterActivity() {
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
         runCatching { watchNetwork(engine) }
-        if (packageName == "iq.sijil.worker") {
+        run {
             receiveLink(intent)
             inviteChannel = MethodChannel(engine.dartExecutor.binaryMessenger, "iq.sijil/invite").apply {
                 setMethodCallHandler { call, result ->
@@ -370,7 +386,20 @@ open class SijilActivity : FlutterActivity() {
             when(call.method){
               "invitePng" -> background(result) { InviteProvider.png(call.arguments as String) }
               "scanInvite" -> scan(call.arguments == "camera", result)
-              "pickPhone"->pick(false,result)
+              "localLock"->background(result){gate.run(call.argument<String>("method")!!,call.arguments as Map<*,*>)}
+              "authenticate"->gate.authenticate(result)
+              "cancelAuth"->{gate.cancel();result.success(null)}
+              "contacts"->conversation.request(835,result)
+              "chatPhoto"->pick(true,result,true)
+              "callPermission"->conversation.request(837,result)
+              "callStart"->{conversation.close();callAudio.start(call.arguments as Map<*,*>);result.success(null)}
+              "callControl"->{callAudio.controls(call.argument<Boolean>("mute")!!,call.argument<Boolean>("speaker")!!);result.success(null)}
+              "callSync"->result.success(callAudio.exchange(call.arguments as Map<*,*>))
+              "callEnd"->{callAudio.close();result.success(null)}
+              "recordVoice"->conversation.request(836,result)
+              "finishVoice"->result.success(conversation.stopRecord(call.arguments==true))
+              "playVoice"->result.success(conversation.play(call.arguments as ByteArray))
+              "stopVoice"->{conversation.stopPlayback();result.success(null)}
               "pickPhoto"->if(call.arguments=="camera")camera(result) else pick(true,result)
               "shareLogin"->{shareLogin(call.arguments as Map<*,*>);result.success(null)}
               "prepareShare"->{

@@ -54,8 +54,10 @@ android {
             }
         }
     }
+    packaging { jniLibs { excludes += "lib/x86/*.so" } }
     buildTypes {
         release {
+            proguardFiles("webrtc.pro")
             signingConfig = signingConfigs.getByName(if (releaseKeystore != null && releasePassword != null) "sijilRelease" else "debug")
         }
     }
@@ -67,6 +69,7 @@ flutter {
 
 
 dependencies {
+    implementation("io.github.webrtc-sdk:android:150.7871.10")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("com.google.zxing:core:3.5.3")
     implementation(platform("com.google.firebase:firebase-bom:35.3.0"))

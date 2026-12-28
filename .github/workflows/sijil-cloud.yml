@@ -1,7 +1,7 @@
 name: Sijil Supabase Android
 on:
   push:
-    branches: [sijil-cloud-android, fix/reliable-android-updates, feature/site-accounts, feature/worker-qr, fix/whatsapp-worker-caption, feature/offline-work, feature/receipts-payments]
+    branches: [sijil-cloud-android, fix/reliable-android-updates, feature/site-accounts, feature/worker-qr, fix/whatsapp-worker-caption, feature/offline-work, feature/receipts-payments, feature/chat-access]
     paths-ignore: ["**/*.md"]
   workflow_dispatch:
 permissions:
@@ -122,7 +122,7 @@ jobs:
           for dir in packages/data apps/manager apps/worker; do
             (cd "$dir" && flutter test --no-pub -r expanded) || status=1
           done
-          (cd apps/manager && flutter test --no-pub -r expanded --dart-define=APP_MODE=SUPABASE test/notification_test.dart test/updates_test.dart test/site_accounts_test.dart test/invite_share_test.dart) || status=1
+          (cd apps/manager && flutter test --no-pub -r expanded --dart-define=APP_MODE=SUPABASE test/notification_test.dart test/updates_test.dart test/site_accounts_test.dart test/invite_share_test.dart test/chat_access_test.dart) || status=1
           (cd apps/worker && flutter test --no-pub -r expanded --dart-define=APP_MODE=SUPABASE test/invite_test.dart) || status=1
           exit "$status"
 
@@ -191,4 +191,4 @@ jobs:
           fi
           grep -Fx "version: $version" apps/worker/pubspec.yaml
           python3 tools/update_manifest.py "$tag" dist > dist/sijil-update.json
-          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk dist/sijil-update.json --target "$GITHUB_SHA" --title "Sijil $version" --notes "افتح سجل الحركات من الإشعارات لمراجعة السندات. شاشة دفع وسلفة جديدة، وتأكيد مختصر مع صورة العامل. الحفظ صامت مع بقاء صوت النجاح. إعدادات العامل من زر الترس، وإضافة مشروع من قائمة المشاريع. يمكنك التقاط صورة أو اختيارها من الاستوديو. ثبّت التحديث فوق النسخة الحالية." --latest
+          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk dist/sijil-update.json --target "$GITHUB_SHA" --title "Sijil $version" --notes "مشاركة التطبيق وبيانات الدخول كل على حدة، محادثات وردود وصور وصوت واتصال جماعي، مجموعة خاصة للمشرفين وصلاحيات قابلة للتحديد وقفل التطبيق. ثبّت فوق النسخة الحالية وافتحها أول مرة مع الإنترنت." --latest

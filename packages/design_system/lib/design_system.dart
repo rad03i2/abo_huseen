@@ -20,6 +20,8 @@ part 'updates.dart';
 part 'communication.dart';
 part 'receipts.dart';
 part 'accounts.dart';
+part 'app_lock.dart';
+part 'voice_room.dart';
 part 'invitations.dart';
 
 const bg = Color(0xfff4f7f8),
@@ -465,25 +467,29 @@ class _App extends State<Sijil> with WidgetsBindingObserver {
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       debugShowCheckedModeBanner: false,
       theme: theme(),
-      builder: (c, w) => Stack(
-        children: [
-          ExcludeSemantics(excluding: s.locked, child: w!),
-          if (s.locked)
-            Positioned.fill(
-              child: Material(
-                child: Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      sub('الاتصال بالحساب'),
-                      button('إعادة المحاولة', s.retry),
-                      link('خروج', s.logout),
-                    ],
+      builder: (c, w) => _Gate(
+        key: ValueKey(s.auth['username']),
+        s: s,
+        child: Stack(
+          children: [
+            ExcludeSemantics(excluding: s.locked, child: w!),
+            if (s.locked)
+              Positioned.fill(
+                child: Material(
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        sub('الاتصال بالحساب'),
+                        button('إعادة المحاولة', s.retry),
+                        link('خروج', s.logout),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
       home: s.restoring && s.data.isEmpty
           ? Scaffold(
@@ -857,7 +863,7 @@ Widget header(
                         }
                       },
                     ),
-                  if (createProject != null && s.data['supervisor'] != true)
+                  if (createProject != null && managesTeam(s))
                     (
                       'إنشاء مشروع جديد',
                       'building_construction',

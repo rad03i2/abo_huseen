@@ -111,6 +111,7 @@ test("two-way chat previews, transactional delivery, account isolation, rotation
       "20261201000001_changes",
       "20261220000003_communication",
       "20261223172927_fcm_outbox",
+      "20261228000001_chat_access",
     ])
       await db.exec(
         await readFile("supabase/migrations/" + name + ".sql", "utf8"),

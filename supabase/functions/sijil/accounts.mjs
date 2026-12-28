@@ -89,8 +89,27 @@ export function generated() {
 export function owner(u) {
   check(!u.worker && !u.supervisor, "للمدير الأساسي فقط");
 }
+const grants = {
+  attendance:["saveAttendanceBatch","priceAttendance","calendar"],
+  payments:["postWorkerPayment","recordWorkerReturn","reviewRequest"],
+  workers:["createWorker","editWorker","archiveWorker","setTerms","setAllowance"],
+  work:["setRates","createWorkBatch","priceWork","correctWork"],
+  ledger:["receiveContractorPayment","allocateExistingReceipt","undoAllocation","refundContractorPayment","adjust","reverseEntry","opening","expandOpening","closePeriod","reopen"],
+};
+export function limitedAllowed(u,op) {
+  return ["read","version","getMyStatement","getContractSummary","pdf","portrait"].includes(op) ||
+    (u.permissions??[]).some(g=>grants[g]?.includes(op));
+}
+function permissions(a) {
+  if(a.grant!=="limited")return [];
+  check(Array.isArray(a.permissions)&&a.permissions.every(g=>Object.hasOwn(grants,g)),"راجع الصلاحيات");
+  return [...new Set(a.permissions)];
+}
+export function canManage(u, supervisors=false) {
+  return !u.worker && (!u.supervisor || u.grant==="full" || (!supervisors && u.grant==="team"));
+}
 export function target(db, u, q, accounts) {
-  owner(u);
+  check(canManage(u,!q.args?.worker),"لا صلاحية لإدارة الحساب");
   const a = q.args ?? {};
   if (a.worker) {
     const { p } = scope(db, u, q.project);
@@ -98,7 +117,9 @@ export function target(db, u, q, accounts) {
     return accounts.find((x) => x.worker === a.worker);
   }
   check(typeof a.username === "string" && a.username.length > 0);
-  return accounts.find((x) => x.supervisor && x.name === a.username);
+  const x=accounts.find((x) => x.supervisor && x.name === a.username);
+  if(u.supervisor) check(x && x.uid!==u.uid && x.sites?.every(id=>u.sites.includes(id)), "لا صلاحية لهذا المشرف");
+  return x;
 }
 export async function provision(store, org, w, existing) {
   const pwd = generated();
@@ -124,7 +145,6 @@ async function saveLogin(store, user, pwd) {
   await store.save(user);
 }
 export async function shareLogin(store, u, q, db) {
-  owner(u);
   const x = target(db, u, q, await store.accounts(u.org));
   check(
     x?.secretRef && !x.disabled && !x.activation,
@@ -154,7 +174,7 @@ export async function accountChange(store, u, q, db) {
     u.photo = pic;
     await store.save(u);
   } else {
-    owner(u);
+    check(canManage(u,!a.worker || ["newSupervisor","setGrant"].includes(q.action)), "لا صلاحية لإدارة الحساب");
     if (q.action === "newSupervisor") {
       const name = str(a.username, true).toLowerCase(),
         display = str(a.display, true);
@@ -172,13 +192,15 @@ export async function accountChange(store, u, q, db) {
       check(
         Array.isArray(sites) &&
           sites.length > 0 &&
-          sites.every((id) => db.projects.some((p) => p.id === id)),
+          sites.every((id) => (!u.supervisor || u.sites.includes(id)) && db.projects.some((p) => p.id === id)),
         "اختر موقع عمل واحداً على الأقل",
       );
+      const selected=permissions(a);
       const x = await store.create(name, null, u.org, a.password);
       Object.assign(x, {
         display,
-        supervisor: true,
+        supervisor: true, permissions:selected,
+        grant: ["full","team","limited"].includes(a.grant) ? a.grant : "legacy",
         sites: [...new Set(sites)],
         phone: str(a.phone),
       });
@@ -186,7 +208,14 @@ export async function accountChange(store, u, q, db) {
     } else {
       const x = target(db, u, q, await store.accounts(u.org));
       worker = a.worker;
-      if (q.action === "issueWorker") {
+      if(q.action==="setGrant"){
+        check(!worker && x?.supervisor && x.uid!==u.uid && ["full","team","limited"].includes(a.grant),"راجع الصلاحيات");
+        x.permissions=permissions(a);
+        x.grant=a.grant;
+        delete x.linkInvite;
+        x.sessions=[];
+        await store.save(x);
+      } else if (q.action === "issueWorker") {
         check(worker);
         const w = db.workers.find((w) => w.id === worker);
         check(w && !w.archived);

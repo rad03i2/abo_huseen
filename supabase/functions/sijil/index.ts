@@ -93,9 +93,9 @@ const response = (data: unknown) =>
 Deno.serve(async (request) => {
   // Fragment stays on the device. A GET or preview never consumes an invitation.
   if (["GET", "HEAD"].includes(request.method) &&
-      ["/sijil/open", "/functions/v1/sijil/open"].includes(new URL(request.url).pathname)) {
+      ["/sijil/open", "/functions/v1/sijil/open","/sijil/lead","/functions/v1/sijil/lead"].includes(new URL(request.url).pathname)) {
     return new Response(null, { status: 302, headers: {
-      "Location": "sijil-worker://login/",
+      "Location": new URL(request.url).pathname.endsWith("/lead") ? "sijil-manager://login/" : "sijil-worker://login/",
       "Cache-Control": "no-store",
       "Referrer-Policy": "no-referrer",
     } });
@@ -131,7 +131,7 @@ Deno.serve(async (request) => {
         },
         async invitee(digest: string) {
           // Lock and recheck before consuming. Two devices cannot use one invitation.
-          const [r] = await sql`select * from sijil.memberships where worker is not null
+          const [r] = await sql`select * from sijil.memberships where (worker is not null or security_state ? 'supervisor')
             and (security_state->'qrInvite'->>'digest'=${digest}
               or security_state->'linkInvite'->>'digest'=${digest}) for update`;
           if (r) return membership(r);
@@ -204,8 +204,8 @@ Deno.serve(async (request) => {
           return await deviceAction(sql, user, session, action, args);
         },
         async communication(user: Item, query: Item) {
-          if (query.action === "chatSend") notify = true;
-          return await communicate(sql, user, query);
+          if (["chatSend","staffSend","pinRequest","pinSet"].includes(query.action) || query.args?.mode==="join") notify = true;
+          return await communicate(sql, user, query, service,{url:Deno.env.get("SIJIL_TURN_URL"),key:Deno.env.get("SIJIL_TURN_SECRET")});
         },
         async load(org: string) {
           const [row] =

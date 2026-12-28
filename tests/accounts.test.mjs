@@ -172,3 +172,35 @@ test("owner invitations are private, worker-only, single-use and revocable", asy
   const issued=await invite(false);
   assert.ok((await login(issued.username,issued.password,"worker")).token);
 });
+
+test('restricted supervisors manage workers, never delegate; full access remains site bound',async()=>{
+ const {run,login,manager,project,store}=await fixture();
+ const a=await project('أ'),b=await project('ب');
+ const user={display:'سالم',username:'salem',password:id(),sites:[a],grant:'team'};
+ await run(manager,a,'newSupervisor',user);
+ const lead=await login(user.username,user.password);
+ const other={...user,username:'another'};
+ await assert.rejects(run(lead,a,'newSupervisor',other));
+ await run(manager,a,'setGrant',{username:user.username,grant:'full'});
+ const auth=await login(user.username,user.password);
+ await assert.rejects(run(auth,a,'newSupervisor',{...other,sites:[b]}));
+ await run(auth,a,'newSupervisor',other);
+ const link=await run(manager,a,'supervisorInvite',{username:other.username});
+ const redeem=role=>serve(store,{action:'loginInvite',role,args:{code:link.code}});
+ assert.ok((await redeem('worker')).error);
+ assert.ok((await redeem('manager')).token);
+ assert.ok((await redeem('manager')).error);
+ await assert.rejects(run(auth,a,'setGrant',{username:user.username,grant:'team'}));
+});
+
+test('limited grants enforce categories on writes and previews',async()=>{
+ const {run,login,manager,project}=await fixture(),p=await project('موقع');
+ const a={username:"limited",password:id(),display:"مشرف",sites:[p],grant:"limited",permissions:["workers"]};
+ await run(manager,p,'newSupervisor',a);
+ const session=await login(a.username,a.password);
+ const w=await run(session,p,'createWorker',{name:'تجريبي',standard:480});
+ assert.ok(w.worker);
+ await assert.rejects(run(session,p,'shareLogin',{worker:w.worker}),/صلاحية/);
+ await assert.rejects(run(session,p,'postWorkerPayment',{}),/صلاحية/);
+ await assert.rejects(run(session,p,'setGrant',{username:a.username,grant:"full"}),/صلاحية/);
+});

@@ -1,0 +1,155 @@
+package iq.sijil.common
+
+import android.app.Activity
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
+import android.view.WindowManager
+import org.webrtc.*
+import java.util.UUID
+
+// One audio-only connection per peer. Flutter relays signaling, never microphone samples.
+internal class GroupAudio(private val activity: Activity) {
+    companion object {
+        private var shared: PeerConnectionFactory? = null
+        @Synchronized private fun engine(a: Activity): PeerConnectionFactory {
+            shared?.let { return it }
+            PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(a.applicationContext)
+                .setEnableInternalTracer(false).createInitializationOptions())
+            return PeerConnectionFactory.builder().createPeerConnectionFactory().also { shared = it }
+        }
+    }
+    private val handler = Handler(Looper.getMainLooper())
+    private val peers = mutableMapOf<String, Remote>()
+    private val outgoing = mutableListOf<Map<String,String>>()
+    private val audio get() = activity.getSystemService(AudioManager::class.java)!!
+    private var source: AudioSource? = null
+    private var track: AudioTrack? = null
+    private var self = ""
+    private var oldMode = 0
+    private var oldSpeaker = false
+    private var servers = listOf<PeerConnection.IceServer>()
+    private var failed = false
+
+    @Suppress("DEPRECATION")
+    fun start(args: Map<*,*>) {
+        close()
+        check(SijilRuntime.visible)
+        val list = mutableListOf(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer())
+        val turn = args["relay"] as? Map<*,*>
+        if (turn != null) list.add(PeerConnection.IceServer.builder(turn["url"] as String)
+            .setUsername(turn["username"] as String).setPassword(turn["password"] as String).createIceServer())
+        servers = list
+        val factory = engine(activity)
+        oldMode = audio.mode
+        oldSpeaker = audio.isSpeakerphoneOn
+        self = args["endpoint"] as String
+        failed = false
+        try {
+            audio.mode = AudioManager.MODE_IN_COMMUNICATION
+            audio.isSpeakerphoneOn = false
+            activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            source = factory.createAudioSource(MediaConstraints())
+            track = factory.createAudioTrack("sijil-audio", source!!)
+        } catch(e: Exception) { close(); throw e }
+    }
+    @Suppress("DEPRECATION")
+    fun controls(muted: Boolean, speaker: Boolean) {
+        check(self.isNotEmpty())
+        track?.setEnabled(!muted)
+        audio.isSpeakerphoneOn = speaker
+    }
+    fun exchange(args: Map<*,*>): Map<String,Any> {
+        check(self.isNotEmpty() && self == args["endpoint"] && !failed)
+        val ids = (args["peers"] as List<*>).map { (it as Map<*,*>)["endpoint"] as String }.toSet()
+        require(ids.size <= 7)
+        for (id in peers.keys.toList()) if (id !in ids) peers.remove(id)?.dispose()
+        for (id in ids) if (id !in peers) {
+            val remote = Remote(id)
+            peers[id] = remote
+            remote.start()
+        }
+        for (input in args["incoming"] as List<*>) {
+            val msg = input as Map<*,*>
+            val data = msg["packet"] as Map<*,*>
+            peers[msg["source"]]?.receive(data["type"] as String,data["value"] as String)
+        }
+        val packets = outgoing.take(60)
+        outgoing.subList(0, packets.size).clear()
+        return mapOf("packets" to packets, "connected" to peers.values.count { it.connected })
+    }
+    @Suppress("DEPRECATION")
+    fun close() {
+        if (self.isEmpty()) return
+        self = ""
+        val old = peers.values.toList()
+        peers.clear()
+        old.forEach { it.dispose() }
+        outgoing.clear()
+        track?.dispose()
+        track = null
+        source?.dispose()
+        source = null
+        activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        runCatching { audio.isSpeakerphoneOn = oldSpeaker; audio.mode = oldMode }
+    }
+    private inner class Remote(val id:String) : PeerConnection.Observer {
+        lateinit var pc: PeerConnection
+        var connected = false
+        var ready = false
+        val pending = mutableListOf<IceCandidate>()
+        fun dispatch(task:()->Unit) {
+            handler.post {
+                if(peers[id] === this) runCatching(task).onFailure { failed=true }
+            }
+        }
+        fun start() {
+            val config = PeerConnection.RTCConfiguration(servers)
+            config.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+            pc = checkNotNull(engine(activity).createPeerConnection(config, this))
+            pc.addTrack(track!!, listOf("speech"))
+            if(self < id) pc.createOffer(callback(::local),MediaConstraints())
+        }
+        fun dispose() { if(::pc.isInitialized)pc.dispose() }
+        fun callback(created:(SessionDescription)->Unit={},set:()->Unit={}) = object : SdpObserver {
+            override fun onCreateSuccess(desc: SessionDescription) = dispatch { created(desc) }
+            override fun onSetSuccess() = dispatch(set)
+            override fun onCreateFailure(reason:String) = dispatch { failed=true }
+            override fun onSetFailure(reason:String) = dispatch { failed=true }
+        }
+        fun send(type:String,value:String) {
+            if(outgoing.size<180)outgoing.add(mapOf("to" to id,"type" to type,"value" to value,"key" to UUID.randomUUID().toString()))
+        }
+        fun local(desc:SessionDescription) {
+            pc.setLocalDescription(callback(set={send(desc.type.canonicalForm(),desc.description)}),desc)
+        }
+        fun receive(type:String,value:String) {
+            if(type=="ice"){
+                val ice=IceCandidate("0",0,value)
+                if(ready)pc.addIceCandidate(ice) else if(pending.size<128)pending.add(ice)
+                return
+            }
+            if(type!=(if(self<id)"answer" else "offer") || ready)return
+            val desc=SessionDescription(SessionDescription.Type.fromCanonicalForm(type),value)
+            pc.setRemoteDescription(callback(set={
+                ready=true
+                pending.forEach { pc.addIceCandidate(it) }
+                pending.clear()
+                if(type=="offer")pc.createAnswer(callback(::local),MediaConstraints())
+            }),desc)
+        }
+        override fun onIceCandidate(c:IceCandidate) = dispatch {send("ice",c.sdp)}
+        override fun onIceConnectionChange(s:PeerConnection.IceConnectionState) = dispatch {
+            connected = s==PeerConnection.IceConnectionState.CONNECTED || s==PeerConnection.IceConnectionState.COMPLETED
+            if(s==PeerConnection.IceConnectionState.FAILED)failed=true
+        }
+        override fun onIceConnectionReceivingChange(r:Boolean) {}
+        override fun onIceGatheringChange(s:PeerConnection.IceGatheringState) {}
+        override fun onIceCandidatesRemoved(c:Array<out IceCandidate>) {}
+        override fun onSignalingChange(s:PeerConnection.SignalingState) {}
+        override fun onAddStream(s:MediaStream) {}
+        override fun onRemoveStream(s:MediaStream) {}
+        override fun onDataChannel(d:DataChannel) {}
+        override fun onRenegotiationNeeded() {}
+    }
+}

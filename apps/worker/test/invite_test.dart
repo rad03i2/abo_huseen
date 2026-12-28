@@ -18,15 +18,18 @@ void main() {
       expect(workerCode(invalid), isNull);
     }
   });
-  test('One message contains credentials, invitation and download', () {
+  test('One message contains credentials, invitation without attachment', () {
     final message = invitationText('عامل', {
       'username': 'example',
       'password': 'fictional-pass',
       'code': code,
-    }, attach: false);
+    });
     expect(message, contains('example'));
     expect(message, contains('fictional-pass'));
-    expect(message, contains('releases/latest/download/sijil-worker.apk'));
+    expect(
+      message,
+      isNot(contains('releases/latest/download/sijil-worker.apk')),
+    );
     expect(message, contains('$workerEntry$code'));
     expect(
       message

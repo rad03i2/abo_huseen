@@ -2,9 +2,21 @@ part of 'design_system.dart';
 
 const workerEntry =
     'https://btoljimrgvjwnynahrzk.supabase.co/functions/v1/sijil/open#';
+const managerEntry =
+    'https://btoljimrgvjwnynahrzk.supabase.co/functions/v1/sijil/lead#';
 const _intentEntry = 'sijil-worker://login/#';
 const _inviteChannel = MethodChannel('iq.sijil/invite');
 final _codePattern = RegExp(r'^[a-f0-9]{48}$');
+
+String? managerCode(String value) {
+  for (final prefix in [managerEntry, 'sijil-manager://login/#']) {
+    if (value.startsWith(prefix)) {
+      final code = value.substring(prefix.length);
+      if (_codePattern.hasMatch(code)) return code;
+    }
+  }
+  return null;
+}
 
 String? workerCode(String value) {
   final input = value.trim();
@@ -16,32 +28,16 @@ String? workerCode(String value) {
   return null;
 }
 
-String invitationText(String name, RowData data, {required bool attach}) {
+String invitationText(String name, RowData data, {bool manager = false}) {
   final code = data['code'];
   if (code is! String || !_codePattern.hasMatch(code)) {
     throw 'تعذّر إنشاء رابط الدخول';
   }
-  if (attach) {
-    return [
-      'تطبيق العامل • $name',
-      'اسم المستخدم  ${data["username"]}',
-      'كلمة المرور  ${data["password"]}',
-      'بعد التثبيت، اضغط للدخول مرة واحدة خلال 30 دقيقة',
-      '$workerEntry$code',
-    ].join('\n');
-  }
   return [
-    'هلا $name، هذه بيانات دخولك لتطبيق العامل',
-    'تنزيل التطبيق',
-    '$_releases/latest/download/sijil-worker.apk',
-    '',
-    'بعد التثبيت اضغط للدخول مرة واحدة خلال 30 دقيقة',
-    '$workerEntry$code',
-    'إذا لم يفتح التطبيق، انسخ الرابط واختر «لصق رابط الدخول» من زر الباركود.',
-    '',
     'اسم المستخدم  ${data["username"]}',
     'كلمة المرور  ${data["password"]}',
-    'احتفظ بالرسالة لنفسك ولا تعِد توجيهها.',
+    'دخول لمرة واحدة خلال 30 دقيقة',
+    '${manager ? managerEntry : workerEntry}$code',
   ].join('\n');
 }
 

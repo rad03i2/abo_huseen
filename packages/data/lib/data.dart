@@ -120,7 +120,7 @@ class Session extends ChangeNotifier {
         rethrow;
       if (action == 'comm' && args.isEmpty && communication.isNotEmpty)
         return communication;
-      if (!_messages.contains(action)) rethrow;
+      if (!_messages.contains(action) || args['media'] != null) rethrow;
       await _enqueue({
         ...cmd,
         'key': args['key'] ?? operationId(),
@@ -598,11 +598,11 @@ class Session extends ChangeNotifier {
   }
 
   Future<void> loginInvite(String code) async {
-    if (manager || active || !RegExp(r'^[a-f0-9]{48}$').hasMatch(code)) {
+    if (active || !RegExp(r'^[a-f0-9]{48}$').hasMatch(code)) {
       throw 'رمز دخول العامل غير صالح';
     }
     final result = await call({
-      'role': 'worker',
+      'role': manager ? 'manager' : 'worker',
       'action': 'loginInvite',
       'remember': vault != null,
       'args': {'code': code},

@@ -234,22 +234,26 @@ void requests(BuildContext c, Session s) => page(
 );
 List<Widget> more(BuildContext c, Session s) => [
   title('المزيد'),
+  if (!demo) lockTile(c, s),
+  gap,
   moreProfile(s),
   if (!demo) photoControl(c, s),
-  if (!demo && s.data['supervisor'] != true)
+  if (!demo)
     panel([
       tile(
         'المشرفون',
         () => supervisorList(c, s),
         image: 'role_manager',
-        detail: 'إضافة مشرف وإدارة صلاحيات الدخول',
+        detail: s.data['supervisor'] == true && s.data['grant'] != 'full'
+            ? 'مجموعة المشرفين'
+            : 'المجموعة وإدارة الصلاحيات',
       ),
     ]),
   section('الموقع والاتفاق', image: 'building_construction'),
   panel([
     tile('كل أعمال الموقع', () => jobs(c, s)),
     tile('أسعار الفقرات', () => setup(c, s, price: true)),
-    if (s.data['supervisor'] != true) ...[
+    if (managesTeam(s)) ...[
       tile('إعدادات المشروع والدوام والطلبات', () => setup(c, s, update: true)),
       tile(demo ? 'جرّب بدء مشروع فارغ' : 'إنشاء موقع عمل', () => setup(c, s)),
       tile(

@@ -45,28 +45,36 @@ class CheckUpgrade : Instrumentation() {
             result.putString("localWork", "encrypted-isolated-roundtrip")
             if (role == "manager") {
                 // Exercise Android's IPC serialization without opening any real conversation.
-                val text = "مستخدم اختباري\nكلمة مؤقتة\nhttps://example.invalid/#test"
                 val uri = Uri.parse("content://iq.sijil.manager.updates/sijil-worker.apk")
                 val parcel = Parcel.obtain()
                 try {
-                    apkShareIntent(uri, text).writeToParcel(parcel, 0)
+                    apkShareIntent(uri).writeToParcel(parcel, 0)
                     parcel.setDataPosition(0)
                     val received = Intent.CREATOR.createFromParcel(parcel)
                     check(received.action == Intent.ACTION_SEND)
                     check(received.type == "application/vnd.android.package-archive")
-                    check(received.getStringExtra(Intent.EXTRA_TEXT) == text)
+                    check(!received.hasExtra(Intent.EXTRA_TEXT))
                     check(received.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) == uri)
                     val clip = checkNotNull(received.clipData)
                     check(clip.itemCount == 1)
                     check(clip.getItemAt(0).uri == uri)
-                    check(clip.getItemAt(0).text.toString() == text)
+                    check(clip.getItemAt(0).text == null)
                     check(received.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
                     check(received.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION == 0)
-                    result.putString("workerAttachment", "one-item-caption-and-apk")
+                    result.putString("workerAttachment", "apk-only")
                 } finally {
                     parcel.recycle()
                 }
             }
+            val pins=PinStore(targetContext)
+            val sample=mapOf("user" to "isolated-test", "pin" to "3928")
+            check(pins.run("set",sample)==true)
+            check(pins.run("status",mapOf("user" to "other"))==false)
+            check(pins.run("check",sample+("pin" to "0000"))==false)
+            check(PinStore(targetContext).run("check",sample)==true)
+            check(pins.run("disable",sample)==true)
+            check(pins.run("status",sample)==false)
+            result.putString("pin","verified")
             val version = args.getString("version")!!
             val sha = args.getString("sha")!!
             val bytes = args.getString("bytes")!!.toLong()

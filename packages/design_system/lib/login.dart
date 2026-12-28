@@ -18,7 +18,7 @@ class _Login extends State<Login> {
   @override
   void initState() {
     super.initState();
-    if (acceptsInvite) {
+    if (!demo) {
       _inviteChannel.setMethodCallHandler((call) async {
         if (call.method == 'available') await takeLink();
       });
@@ -67,9 +67,9 @@ class _Login extends State<Login> {
 
   Future<void> useInvite(String value) async {
     if (busy || widget.s.active) return;
-    final code = workerCode(value);
+    final code = widget.s.manager ? managerCode(value) : workerCode(value);
     if (code == null) {
-      setState(() => error = 'هذا ليس باركود دخول العامل أو رابطاً صالحاً.');
+      setState(() => error = 'رابط الدخول غير صالح لهذا التطبيق.');
       return;
     }
     setState(() {
@@ -79,7 +79,7 @@ class _Login extends State<Login> {
     try {
       if (!await confirm(
             context,
-            'دخول سريع للعامل',
+            widget.s.manager ? 'دخول سريع للمشرف' : 'دخول سريع للعامل',
             'تابع فقط إذا استلمت الدعوة من مديرك وكانت مخصّصة لك.',
             ok: 'دخول',
           ) ||
@@ -95,7 +95,7 @@ class _Login extends State<Login> {
 
   @override
   void dispose() {
-    if (acceptsInvite) _inviteChannel.setMethodCallHandler(null);
+    if (!demo) _inviteChannel.setMethodCallHandler(null);
     for (final x in [name, password, next, again]) {
       x.dispose();
     }

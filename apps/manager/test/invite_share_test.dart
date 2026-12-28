@@ -20,12 +20,12 @@ class FakeTransport implements Transport {
 }
 
 void main() {
-  test('APK caption has credentials and one clickable worker link', () {
+  test('Login text has credentials and one clickable worker link', () {
     final caption = invitationText('عامل', {
       'username': 'worker-test',
       'password': 'fake-example',
       'code': testCode,
-    }, attach: true);
+    });
     expect(caption, contains('worker-test'));
     expect(caption, contains('fake-example'));
     expect(
@@ -114,12 +114,12 @@ void main() {
       );
       await t.pumpAndSettle();
       if (!qr) {
-        expect(find.text('مشاركة مع تطبيق العامل'), findsOneWidget);
+        expect(find.text('مشاركة تطبيق العامل'), findsOneWidget);
         expect(find.textContaining('نسخ الشرح'), findsNothing);
       }
-      final target = find.text(
-        qr ? 'مشاركة صورة الباركود' : 'البيانات ورابطا الدخول والتنزيل',
-      );
+      final target = find
+          .text(qr ? 'مشاركة صورة الباركود' : 'مشاركة معلومات الدخول')
+          .last;
       await t.ensureVisible(target);
       await t.pumpAndSettle();
       await t.tap(target);
@@ -134,7 +134,7 @@ void main() {
         expect(args['attach'], false);
         expect(args.containsKey('copyCaption'), isFalse);
         expect(args['text'], contains('fake-example'));
-        expect(args['text'], contains('/sijil-worker.apk'));
+        expect(args['text'], isNot(contains('/sijil-worker.apk')));
       }
       await t.pumpWidget(const SizedBox.shrink());
     });

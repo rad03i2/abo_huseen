@@ -87,6 +87,8 @@ Widget field(
   String name,
   TextEditingController ctrl, {
   bool secret = false,
+  bool ltr = false,
+  bool phone = false,
   Widget? suffix,
   bool numeric = false,
   ValueChanged<String>? change,
@@ -102,12 +104,17 @@ Widget field(
       TextField(
         key: ObjectKey(ctrl),
         controller: ctrl,
+        textDirection: ltr || phone ? TextDirection.ltr : null,
         obscureText: secret,
         enableSuggestions: false,
         autocorrect: false,
         enableIMEPersonalizedLearning: false,
         autofillHints: null,
-        keyboardType: numeric ? TextInputType.number : TextInputType.text,
+        keyboardType: phone
+            ? TextInputType.phone
+            : numeric
+            ? TextInputType.number
+            : TextInputType.text,
         textInputAction: last ? TextInputAction.done : TextInputAction.next,
         onSubmitted: (_) => submit?.call(),
         onChanged: change,
@@ -146,6 +153,8 @@ class Draft {
       field(
         label,
         controllers.putIfAbsent(k, () => TextEditingController(text: text(k))),
+        phone: k == "phone",
+        ltr: k == "username" || k == "password",
         secret: secret,
         numeric: numeric || money,
         change: (x) => set(() {

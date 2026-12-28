@@ -96,11 +96,80 @@ Widget photoControl(BuildContext c, Session s) => Center(
 Widget phoneControl(Draft f) => TextButton.icon(
   onPressed: clicked(() async {
     try {
-      final phone = await runtime.invokeMethod<String>('pickPhone');
+      final entries = await runtime.invokeListMethod<dynamic>('contacts') ?? [];
+      if (!f.c.mounted) return;
+      var search = '';
+      final phone = await showModalBottomSheet<String>(
+        context: f.c,
+        isScrollControlled: true,
+        useSafeArea: true,
+        showDragHandle: true,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, set) {
+            final list = entries
+                .where(
+                  (e) =>
+                      e['name'].toString().toLowerCase().contains(search) ||
+                      e['number']
+                          .toString()
+                          .replaceAll(' ', '')
+                          .contains(search),
+                )
+                .toList();
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                0,
+                16,
+                MediaQuery.viewInsetsOf(ctx).bottom,
+              ),
+              child: SizedBox(
+                height: MediaQuery.sizeOf(ctx).height * .67,
+                child: Column(
+                  children: [
+                    strong('جهات الاتصال'),
+                    gap,
+                    TextField(
+                      onChanged: (v) =>
+                          set(() => search = v.trim().toLowerCase()),
+                      decoration: const InputDecoration(
+                        hintText: 'ابحث بالاسم أو الرقم',
+                        prefixIcon: Icon(Icons.search_rounded),
+                      ),
+                    ),
+                    Expanded(
+                      child: list.isEmpty
+                          ? Center(child: sub('لا توجد نتائج'))
+                          : ListView.builder(
+                              itemCount: list.length,
+                              itemBuilder: (c, i) {
+                                final e = list[i];
+                                return ListTile(
+                                  leading: const CircleAvatar(
+                                    child: Icon(Icons.person_outline),
+                                  ),
+                                  title: Text(e['name']),
+                                  subtitle: Text(
+                                    e['number'],
+                                    textDirection: TextDirection.ltr,
+                                    textAlign: TextAlign.right,
+                                  ),
+                                  onTap: () => Navigator.pop(c, e['number']),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      );
       if (phone != null && f.c.mounted) f.put('phone', phone);
     } catch (_) {
       if (f.c.mounted)
-        message(f.c, 'تعذّر فتح جهات الاتصال. يمكنك كتابة الرقم يدوياً.');
+        message(f.c, 'اسمح بالوصول لجهات الاتصال أو اكتب الرقم يدويًا.');
     }
   }),
   icon: const Icon(Icons.contacts_outlined),
@@ -129,46 +198,86 @@ String whatsappNumber(String? phone) {
   return RegExp(r'^[1-9]\d{7,14}$').hasMatch(s) ? s : '';
 }
 
+bool managesTeam(Session s) =>
+    s.data['supervisor'] != true || ['full', 'team'].contains(s.data['grant']);
+const _rights = {
+  'attendance': 'الحضور والتسعير',
+  'payments': 'دفعات العمال والطلبات',
+  'workers': 'إدارة بيانات العمال',
+  'work': 'الأعمال والأسعار',
+  'ledger': 'محاسبة الموقع والإقفال',
+};
+const _levels = {
+  'team': 'كامل عدا إدارة المشرفين',
+  'full': 'كامل مع إدارة المشرفين',
+  'limited': 'محدد',
+};
+List<Widget> _grantFields(Draft f) => [
+  f.select('grant', 'الصلاحيات', _levels),
+  if (f.v['grant'] == 'limited') ...[
+    sub('يستطيع عرض بيانات الموقع والمراسلة. اختر إجراءات التعديل المسموحة.'),
+    for (final e in _rights.entries) f.toggle(e.key, e.value),
+  ],
+];
+RowData _grantData(Draft f) => {
+  'grant': f.v['grant'],
+  'permissions': [
+    for (final k in _rights.keys)
+      if (f.v[k] == true) k,
+  ],
+};
 void supervisorList(BuildContext c, Session s) {
   page(c, 'المشرفون', (x, _) {
     final users = rows(s.data['supervisors']);
+    final admin = s.data['supervisor'] != true || s.data['grant'] == 'full';
     final projects = rows(s.data['projects']);
     return [
-      button(
-        'إضافة مشرف',
-        () => edit(
-          x,
-          s,
-          'إضافة مشرف',
-          'newSupervisor',
-          (f) => [
-            f.input('display', 'اسم المشرف'),
-            f.input('username', 'اسم المستخدم بالإنجليزية'),
-            f.input(
-              'password',
-              'كلمة المرور • 10 أحرف على الأقل',
-              secret: true,
-            ),
-            f.input('phone', 'رقم الهاتف'),
-            phoneControl(f),
-            section('مواقع العمل المتاحة', image: 'building_construction'),
-            for (final p in projects) f.toggle(p['id'], p['name']),
-            sub('يستخدم تطبيق المدير دون صلاحية إدارة حسابات الفريق.'),
-          ],
-          (f) => {
-            for (final k in ['username', 'password', 'phone', 'display'])
-              k: f.text(k),
-            'sites': [
-              for (final p in projects)
-                if (f.v[p['id']] == true) p['id'],
-            ],
-          },
-          initial: {s.project['id']: true},
-          review: (f) => 'تأكيد إضافة ${f.text("display")} كمشرف؟',
-          save: 'حفظ المشرف',
+      panel([
+        ListTile(
+          leading: const Icon(Icons.forum_rounded, color: teal),
+          title: strong('مجموعة المشرفين'),
+          subtitle: sub(s.project['name'] ?? ''),
+          onTap: () => openCommunication(x, s, true, staff: true),
         ),
-      ),
-      if (users.isEmpty) empty('لم تضف مشرفين بعد'),
+      ]),
+      gap,
+      if (admin)
+        button(
+          'إضافة مشرف',
+          () => edit(
+            x,
+            s,
+            'إضافة مشرف',
+            'newSupervisor',
+            (f) => [
+              f.input('display', 'اسم المشرف'),
+              f.input('username', 'اسم المستخدم بالإنجليزية'),
+              f.input(
+                'password',
+                'كلمة المرور • 10 أحرف على الأقل',
+                secret: false,
+              ),
+              f.input('phone', 'رقم الهاتف'),
+              phoneControl(f),
+              section('مواقع العمل المتاحة', image: 'building_construction'),
+              for (final p in projects) f.toggle(p['id'], p['name']),
+              ..._grantFields(f),
+            ],
+            (f) => {
+              for (final k in ['username', 'password', 'phone', 'display'])
+                k: f.text(k),
+              ..._grantData(f),
+              'sites': [
+                for (final p in projects)
+                  if (f.v[p['id']] == true) p['id'],
+              ],
+            },
+            initial: {s.project['id']: true, 'grant': 'team'},
+            review: (f) => 'تأكيد إضافة ${f.text("display")} كمشرف؟',
+            save: 'حفظ المشرف',
+          ),
+        ),
+      if (admin && users.isEmpty) empty('لم تضف مشرفين بعد'),
       for (final u in users) ...[
         gap,
         panel([
@@ -197,6 +306,29 @@ void supervisorList(BuildContext c, Session s) {
           ),
           gap,
           ...accessControls(x, s, u, worker: false),
+          small,
+          button(
+            'مشاركة الصلاحيات',
+            () => edit(
+              x,
+              s,
+              'صلاحيات ${u['name']}',
+              'setGrant',
+              _grantFields,
+              (f) => {'username': u['username'], ..._grantData(f)},
+              initial: {
+                'grant': _levels.containsKey(u['grant'])
+                    ? u['grant']
+                    : 'limited',
+                for (final k in _rights.keys)
+                  k: (u['permissions'] ?? []).contains(k),
+              },
+              review: (f) =>
+                  'ستتغير الصلاحيات وسيحتاج المشرف لتسجيل الدخول مجددًا.',
+              save: 'حفظ الصلاحيات',
+            ),
+            outline: true,
+          ),
         ]),
       ],
     ];
@@ -328,7 +460,6 @@ class _ShareAccessState extends State<_ShareAccess> {
     if (busy) return;
     final s = widget.s, epoch = s.generation, project = s.project['id'];
     final pkg = widget.worker ? 'iq.sijil.worker' : 'iq.sijil.manager';
-    final role = widget.worker ? 'العامل' : 'المدير';
     setState(() {
       busy = true;
       error = '';
@@ -356,11 +487,20 @@ class _ShareAccessState extends State<_ShareAccess> {
           ...release.install,
           'pkg': pkg,
         });
+        if (!mounted || epoch != s.generation || project != s.project['id'])
+          return;
+        await runtime.invokeMethod('shareLogin', {
+          'pkg': pkg,
+          'number': phone,
+          'attach': true,
+        });
+        if (mounted) Navigator.pop(context);
+        return;
       }
       if (!mounted || epoch != s.generation || project != s.project['id'])
         return;
       final data = await s.call({
-        'action': widget.worker ? 'workerInvite' : 'shareLogin',
+        'action': widget.worker ? 'workerInvite' : 'supervisorInvite',
         'project': project,
         'args': {...widget.target, if (widget.worker) 'qr': false},
       });
@@ -369,9 +509,11 @@ class _ShareAccessState extends State<_ShareAccess> {
       if (whatsappNumber(data['phone']) != phone ||
           data['username'] != widget.user['username'])
         throw 'تغيّرت بيانات المستلم. حدّث الملف وحاول مجدداً.';
-      final text = widget.worker
-          ? invitationText(widget.user['name'], data, attach: attach)
-          : 'هلا ${widget.user["name"]}، هذه بيانات دخولك لتطبيق سِجلّ $role\nاسم المستخدم  ${data["username"]}\nكلمة المرور  ${data["password"]}\nاحتفظ بها لنفسك.';
+      final text = invitationText(
+        widget.user['name'],
+        data,
+        manager: !widget.worker,
+      );
       await runtime.invokeMethod('shareLogin', {
         'pkg': pkg,
         'number': phone,
@@ -410,9 +552,7 @@ class _ShareAccessState extends State<_ShareAccess> {
               teal,
             ),
             gap,
-            sub(
-              'تتضمن الرسالة كلمة المرور. تأكد من اسم المحادثة والرقم قبل الإرسال.',
-            ),
+            sub('تأكد من المحادثة والرقم قبل الإرسال.'),
             if (error.isNotEmpty) sub(error, red),
             gap,
             if (busy) ...[
@@ -420,26 +560,18 @@ class _ShareAccessState extends State<_ShareAccess> {
               small,
               sub(label),
             ] else ...[
-              if (widget.worker) ...[
-                button('مشاركة مع تطبيق العامل', () => send(true)),
-                small,
-                sub(
-                  'تحقّق من ظهور بيانات الدخول والرابط مع ملف APK في واتساب قبل الإرسال. إذا غاب الشرح، ارجع واختر مشاركة الروابط.',
-                ),
-                const Divider(height: 24),
-                button(
-                  'البيانات ورابطا الدخول والتنزيل',
-                  () => send(false),
-                  outline: true,
-                ),
-                small,
-                sub(
-                  'رابط الدخول لمرة واحدة خلال 30 دقيقة. إصدار رابط جديد يلغي السابق.',
-                ),
-              ] else ...[
-                button('مشاركة مع تطبيق المدير', () => send(true)),
-                link('مشاركة النص فقط', () => send(false)),
-              ],
+              button(
+                widget.worker ? 'مشاركة تطبيق العامل' : 'مشاركة تطبيق المدير',
+                () => send(true),
+              ),
+              small,
+              sub('ملف التطبيق فقط'),
+              const Divider(height: 24),
+              button('مشاركة معلومات الدخول', () => send(false), outline: true),
+              small,
+              sub(
+                'اسم المستخدم وكلمة المرور ورابط دخول لمرة واحدة خلال 30 دقيقة',
+              ),
               link('إلغاء', () => Navigator.pop(c)),
             ],
           ],

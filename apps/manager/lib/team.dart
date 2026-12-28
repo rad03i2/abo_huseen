@@ -416,7 +416,7 @@ void workerSettings(BuildContext c, Session s, String id) {
             infoLine('تاريخ الإصدار', isolate(stamp(w['issued']))),
         ],
         gap,
-        if (s.data['supervisor'] != true) ...[
+        if (managesTeam(s)) ...[
           if (demo)
             button('دخول تجريبي', () => access(x, s, w))
           else
