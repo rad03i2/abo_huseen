@@ -158,23 +158,35 @@ internal object SijilPush {
             val seq = (row["seq"] as? Number)?.toLong()?.takeIf { it > 0 } ?: return@mapNotNull null
             val title = row["title"] as? String ?: return@mapNotNull null
             val body = row["body"] as? String ?: return@mapNotNull null
-            InboxNotice(seq, row["read"] != false, Details(title, body))
+            InboxNotice(seq, row["read"] != false, Details(title, body, if(row["kind"]=="chat")"$project:${row["staff"]==true}" else ""))
         }
         synchronized(SijilRuntime) {
             val p = prefs(c)
             val key = "inbox_seen_v8_$project"
             val previous = p.getLong(key, -1L).takeIf { it >= 0 }
-            if (!resuming && previous != null && items.none { it.seq > previous }) return
+
             val session = JSONObject(SijilRuntime.load(c) ?: return)
             if (session.getJSONObject("auth").optString("username") != username ||
                 session.optString("project") != project) return
             val allowed = enabled(c)
+            p.edit().putLong("last_room_sync",System.currentTimeMillis()).apply()
+            if(allowed&&p.contains("binding")&&data["rings"] is List<*>){
+                val rings=(data["rings"] as List<*>).filterIsInstance<Map<*,*>>()
+                val old=p.getString("ring_meeting",null)
+                if(old!=null&&p.getString("ring_project",null)==project&&rings.none{it["meeting"]==old})
+                    CallAlerts.dismiss(c,old)
+                for(row in rings)if(row["project"]==project && row["kind"]=="call" && row["meeting"] is String){
+                    CallAlerts.show(c,JSONObject(row))
+                    break
+                }
+            }
+            if (!resuming && previous != null && items.none { it.seq > previous }) return
             val tags = c.getSystemService(NotificationManager::class.java)
                 ?.activeNotifications?.mapNotNull { it.tag }?.toSet().orEmpty()
             val state = observeNotices(
                 previous, items, p.getString("delivered", "").orEmpty(), resuming, tags
             ) { id, details ->
-                allowed && SijilRuntime.notify(c, details.title, details.body, id)
+                allowed && (if(details.room.isNotEmpty())RoomSound.chat(c,id,details) else SijilRuntime.notify(c, details.title, details.body, id))
             }
             resuming = false
             p.edit().putLong(key, state.through).putString("delivered", state.recent).apply()
@@ -194,7 +206,7 @@ internal object SijilPush {
                 p.edit().putString("delivered", keys).apply()
             }
             private var incoming:JSONObject?=null
-            override fun show(id: Int, details: Details?) = incoming?.let { CallAlerts.show(c,it) } ?: SijilRuntime.notify(
+            override fun show(id: Int, details: Details?) = incoming?.let { CallAlerts.show(c,it) } ?: if(details!=null&&details.room.isNotEmpty())RoomSound.chat(c,id,details) else SijilRuntime.notify(
                 c, details?.title ?: "إشعار جديد من سِجلّ",
                 details?.body ?: "افتح التطبيق للاطلاع على التفاصيل", id
             )
@@ -208,7 +220,7 @@ internal object SijilPush {
                 if (response.isNull("notice")) return null
                 val notice = response.getJSONObject("notice")
                 if(!notice.isNull("meeting") && notice.optString("kind") in setOf("call","callEnd"))incoming=notice
-                return Details(notice.getString("title"), notice.getString("body"))
+                return Details(notice.getString("title"), notice.getString("body"),if(notice.optString("kind")=="chat")notice.optString("project")+":"+notice.optBoolean("staff") else "")
             }
             override fun isActive(id: Int) = manager.activeNotifications.any { it.id == id && it.tag == null }
             override fun replace(id: Int, details: Details) {

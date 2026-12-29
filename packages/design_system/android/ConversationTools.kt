@@ -65,7 +65,7 @@ internal class ConversationTools(private val activity: Activity) {
             r.setMaxFileSize(650000)
             r.setOutputFile(voice.absolutePath)
             r.prepare()
-            r.start()
+            r.start(); RoomSound.recording=true
             reply.success(true)
         } catch (_: Exception) {
             stopRecord(false)
@@ -73,6 +73,7 @@ internal class ConversationTools(private val activity: Activity) {
         }
     }
     fun stopRecord(keep: Boolean): String? {
+        RoomSound.recording=false
         val r = recorder ?: return null
         recorder = null
         return try {

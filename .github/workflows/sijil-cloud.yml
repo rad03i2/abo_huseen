@@ -1,7 +1,7 @@
 name: Sijil Supabase Android
 on:
   push:
-    branches: [sijil-cloud-android, fix/reliable-android-updates, feature/site-accounts, feature/worker-qr, fix/whatsapp-worker-caption, feature/offline-work, feature/receipts-payments, feature/chat-access, fix/worker-sharing-hours, fix/group-chat-calls, feature/live-meetings]
+    branches: [sijil-cloud-android, fix/reliable-android-updates, feature/site-accounts, feature/worker-qr, fix/whatsapp-worker-caption, feature/offline-work, feature/receipts-payments, feature/chat-access, fix/worker-sharing-hours, fix/group-chat-calls, feature/live-meetings, feature/group-upgrade]
     paths-ignore: ["**/*.md"]
   workflow_dispatch:
 permissions:
@@ -193,4 +193,4 @@ jobs:
           fi
           grep -Fx "version: $version" apps/worker/pubspec.yaml
           python3 tools/update_manifest.py "$tag" dist > dist/sijil-update.json
-          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk dist/sijil-update.json --target "$GITHUB_SHA" --title "Sijil $version" --notes "مكالمة جماعية من رسالة المجموعة، تنبيه وارد للرد أو الرفض، فيديو اختياري، صور المشاركين ومؤشر التحدث، كتم الصوت والكتابة ومؤشر الكتابة. ثبّت فوق النسخة الحالية واسمح بالإشعارات والميكروفون عند الطلب." --latest
+          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk dist/sijil-update.json --target "$GITHUB_SHA" --title "Sijil $version" --notes "شاشة دعوة الاتصال داخل التطبيق ومكبّر الصوت الافتراضي وأدوات المجموعة مع حزمة أصوات اختيارية. ثبّت فوق النسخة السابقة." --latest

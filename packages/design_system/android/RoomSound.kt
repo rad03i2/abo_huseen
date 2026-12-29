@@ -1,0 +1,92 @@
+package iq.sijil.common
+
+import android.app.*
+import android.content.Context
+import android.media.*
+import android.net.Uri
+import android.os.Build
+
+internal object RoomSound {
+    val events=setOf("message","sent","mention","in_chat","reaction","leave","join","incoming_call")
+    private var player:MediaPlayer?=null
+    @Volatile var recording=false
+    fun prefs(c:Context)=c.getSharedPreferences("sijil_private",0)
+    fun profile(c:Context)=prefs(c).getString("room_sound","current")?:"current"
+    fun uri(c:Context,event:String)=Uri.parse("android.resource://${c.packageName}/raw/sijil_$event")
+    @Synchronized fun stop(){runCatching{player?.release()};player=null}
+    @Synchronized fun play(c:Context,event:String,preview:Boolean=false){
+        if(event=="stop"){stop();return}
+        val profile=profile(c)
+        if(!SijilRuntime.visible || recording || event !in events ||
+          (!preview && (profile=="off"||CallAlerts.busy&&event!="join"||prefs(c).contains("ring_meeting"))))return
+        val mgr=c.getSystemService(NotificationManager::class.java)?:return
+        if(c.getSystemService(AudioManager::class.java)?.ringerMode!=AudioManager.RINGER_MODE_NORMAL ||
+           mgr.currentInterruptionFilter!=NotificationManager.INTERRUPTION_FILTER_ALL)return
+        if(!preview&&profile=="current"){
+            if(event=="reaction"||event=="sent")ReactionPop.play(event=="sent")
+            return
+        }
+        stop()
+        runCatching {
+            val id=c.resources.getIdentifier("sijil_$event","raw",c.packageName)
+            if(id==0)return
+            val p=MediaPlayer()
+            player=p
+            p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).build())
+            c.resources.openRawResourceFd(id).use {p.setDataSource(it.fileDescriptor,it.startOffset,it.length)}
+            val gain=if(!preview && profile=="soft")0.25f else 1f
+            p.setVolume(gain,gain)
+            p.setOnPreparedListener{if(player===it && SijilRuntime.visible)it.start()}
+            p.setOnCompletionListener{if(player===it)stop()}
+            p.setOnErrorListener{m,_,_->if(player===m)stop();true}
+            p.prepareAsync()
+        }.onFailure{stop()}
+    }
+    fun channel(c:Context,event:String):String{
+        val id="sijil_room_"+event+"_1"
+        if(Build.VERSION.SDK_INT<26)return id
+        val nm=c.getSystemService(NotificationManager::class.java)?:return id
+        val original=nm.getNotificationChannel(SijilRuntime.channel(c))
+        if(original!=null && (original.importance<NotificationManager.IMPORTANCE_DEFAULT||original.sound==null))return original.id
+        if(nm.getNotificationChannel(id)==null){
+            val tone=if(profile(c)=="pack")uri(c,event) else original?.sound
+            nm.createNotificationChannel(NotificationChannel(id,if(event=="mention")"الإشارات" else "رسائل المجموعة",NotificationManager.IMPORTANCE_HIGH).apply{
+                setSound(tone,AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build())
+                lockscreenVisibility=Notification.VISIBILITY_PRIVATE
+            })
+        }
+        return id
+    }
+    @Synchronized fun chat(c:Context,id:Int,detail:Details):Boolean{
+        val p=prefs(c)
+        val key=detail.room
+        val now=System.currentTimeMillis()
+        val mention=detail.title.endsWith("أشار إليك")
+        val same=CallAlerts.room==key && SijilRuntime.visible
+        val mode=p.getString("notices_$key","all")
+        if(mode=="mute" || mode=="mention"&&!mention || now<p.getLong("until_$key",0))return true
+        if(p.getBoolean("night_$key",false)&&java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) !in 7..21)return true
+        val silent=now-p.getLong("last_$key",0)<2000 || recording || CallAlerts.busy || p.contains("ring_meeting")
+        if(!silent)p.edit().putLong("last_$key",now).apply()
+        if(same){
+            if(!silent)play(c,if(mention)"mention" else "in_chat")
+            return true
+        }
+        val mgr=c.getSystemService(NotificationManager::class.java)?:return false
+        val channel=channel(c,if(mention)"mention" else "message")
+        if(Build.VERSION.SDK_INT>=26&&mgr.getNotificationChannel(channel)?.importance==0)return true
+        val launch=c.packageManager.getLaunchIntentForPackage(c.packageName)?:return false
+        val pending=PendingIntent.getActivity(c,0,launch,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val b=if(Build.VERSION.SDK_INT>=26)Notification.Builder(c,channel) else Notification.Builder(c)
+        val private= !p.getBoolean("preview_$key",false)||CallAlerts.isPrivate(c)
+        val title=if(private)"رسالة في سِجلّ" else detail.title
+        val body=if(private)"افتح المجموعة للاطلاع عليها" else detail.body
+        b.setSmallIcon(SijilRuntime.statusIcon(c)).setContentIntent(pending).setCategory(Notification.CATEGORY_MESSAGE)
+            .setContentTitle(title).setContentText(body).setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE)
+        if(!private && Build.VERSION.SDK_INT>=24)b.setStyle(Notification.MessagingStyle("أنت").addMessage(body,now,title))
+        if(silent && Build.VERSION.SDK_INT>=26)b.setGroup("room-$id").setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+        if(!silent && Build.VERSION.SDK_INT<26)b.setSound(if(profile(c)=="pack")uri(c,"message") else RingtoneManager.getDefaultUri(2))
+        mgr.notify(id,b.build())
+        return true
+    }
+}

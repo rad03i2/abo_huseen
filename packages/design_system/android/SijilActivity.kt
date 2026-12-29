@@ -214,6 +214,7 @@ open class SijilActivity : FlutterActivity() {
         SijilRuntime.io.execute { runCatching { SijilPush.onResume(app) } }
         super.onResume()
         mutePlatformClick()
+        CallAlerts.foreground=java.lang.ref.WeakReference<android.app.Activity>(this)
         SijilRuntime.visible = true
     }
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
@@ -225,7 +226,7 @@ open class SijilActivity : FlutterActivity() {
             else {picking?.error("camera","اسمح بالكاميرا أو اختر من الاستوديو",null);picking=null}
         }
     }
-    override fun onPause(){SijilRuntime.visible=false;effects?.stopTouch();super.onPause()}
+    override fun onPause(){CallAlerts.foreground.clear();RoomSound.stop();SijilRuntime.visible=false;effects?.stopTouch();super.onPause()}
     override fun onWindowFocusChanged(hasFocus:Boolean){
         super.onWindowFocusChanged(hasFocus)
         mutePlatformClick()
@@ -471,12 +472,31 @@ open class SijilActivity : FlutterActivity() {
               "loadSession"->background(result){SijilRuntime.load(app)}
               "saveSession"->{val value=call.arguments as String;background(result){SijilRuntime.save(app,value);null}}
               "clearSession"->background(result){SijilRuntime.clear(app);null}
-              "sound"->{if(call.arguments=="sent"||call.arguments=="reaction")ReactionPop.play(call.arguments=="sent") else effects?.play(call.arguments as String);result.success(null)}
+              "sound"->{if((call.arguments as? String) in RoomSound.events)RoomSound.play(app,call.arguments as String) else effects?.play(call.arguments as String);result.success(null)}
               "observeInbox" -> {
                 val inbox = call.arguments as Map<*, *>
                 background(result) { SijilPush.observeInbox(app, inbox); null }
               }
               "testNotification" -> background(result) { SijilRuntime.testNotification(app) }
+              "soundPreview"->{RoomSound.play(app,call.arguments as String,true);result.success(null)}
+              "roomStatus"->result.success(CallAlerts.status(app))
+              "roomPrefs"->{
+                  val p=RoomSound.prefs(app)
+                  val room=call.argument<String>("room").orEmpty()
+                  val ed=p.edit()
+                  call.argument<String>("profile")?.let{ed.putString("room_sound",it)}
+                  call.argument<Boolean>("ring")?.let{ed.putBoolean("ring_allowed",it)}
+                  call.argument<Boolean>("night")?.let{ed.putBoolean("night_$room",it)}
+                  call.argument<Boolean>("preview")?.let{ed.putBoolean("preview_$room",it)}
+                  call.argument<String>("mode")?.let{
+                     ed.putString("notices_$room",if(it=="hour")"all" else it)
+                     ed.putLong("until_$room",if(it=="hour")System.currentTimeMillis()+3600000 else 0)
+                  }
+                  ed.apply()
+                  result.success(CallAlerts.status(app)+mapOf("ring" to p.getBoolean("ring_allowed",true),
+                    "night" to p.getBoolean("night_$room",false),"preview" to p.getBoolean("preview_$room",false),
+                    "mode" to (if(p.getLong("until_$room",0)>System.currentTimeMillis())"hour" else p.getString("notices_$room","all"))))
+              }
               "callSettings"->{
                   startActivity(CallAlerts.settings(this))
                   result.success(null)

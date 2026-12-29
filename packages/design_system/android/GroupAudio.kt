@@ -113,20 +113,30 @@ internal class GroupAudio(private val activity: Activity) {
         failed = false
         try {
             audio.mode = AudioManager.MODE_IN_COMMUNICATION
-            audio.isSpeakerphoneOn = false
+            route(true)
             activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             source = factory.createAudioSource(MediaConstraints())
             track = factory.createAudioTrack("sijil-audio", source!!)
+            if((args["self"] as? Map<*,*>)?.get("silenced")==true)track?.setEnabled(false)
             videoSource = factory.createVideoSource(false)
             localVideo = factory.createVideoTrack("sijil-camera",videoSource!!).also { it.setEnabled(false) }
             video(self,localVideo)
         } catch(e: Throwable) { close(); throw e }
     }
     @Suppress("DEPRECATION")
+    private fun route(speaker:Boolean){
+        if(android.os.Build.VERSION.SDK_INT>=31){
+            val current=audio.communicationDevice?.type
+            if(current!=null&&current!=1&&current!=2)return
+            val target=audio.availableCommunicationDevices.firstOrNull { it.type==(if(speaker)2 else 1) }
+            if(target!=null&&audio.setCommunicationDevice(target))return
+        }
+        if(!audio.isWiredHeadsetOn&&!audio.isBluetoothScoOn)audio.isSpeakerphoneOn = speaker
+    }
     fun controls(muted: Boolean, speaker: Boolean) {
         check(self.isNotEmpty())
         track?.setEnabled(!muted)
-        audio.isSpeakerphoneOn = speaker
+        route(speaker)
     }
     fun exchange(args: Map<*,*>): Map<String,Any> {
         check(self.isNotEmpty() && self == args["endpoint"] && !failed)
@@ -173,6 +183,7 @@ internal class GroupAudio(private val activity: Activity) {
         runCatching { source?.dispose() }
         source = null
         activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if(android.os.Build.VERSION.SDK_INT>=31)runCatching{audio.clearCommunicationDevice()}
         runCatching { audio.isSpeakerphoneOn = oldSpeaker; audio.mode = oldMode }
     }
     private inner class Remote(val id:String) : PeerConnection.Observer {

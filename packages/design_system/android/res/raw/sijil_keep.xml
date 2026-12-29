@@ -1,2 +1,2 @@
 <resources xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@raw/notification" />
+    tools:keep="@raw/notification,@raw/sijil_*" />

@@ -18,6 +18,26 @@ internal object CallAlerts {
     @Volatile var room = ""
     @Volatile var busy = false
     private fun prefs(c:Context)=c.getSharedPreferences("sijil_private",Context.MODE_PRIVATE)
+    @Volatile var foreground=java.lang.ref.WeakReference<Activity>(null)
+    fun isPrivate(c:Context):Boolean = runCatching {
+        if(c.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked!=false)return true
+        val auth=JSONObject(SijilRuntime.load(c)?:return true).getJSONObject("auth")
+        PinStore(c).run("status",mapOf("user" to auth.getString("username")))==true
+    }.getOrDefault(true)
+    private fun remember(c:Context,id:String){
+        val p=prefs(c)
+        val history=p.getString("answered_calls","").orEmpty().split(',').filter{it.isNotBlank()}
+        p.edit().putString("answered_calls",(history+id).distinct().takeLast(32).joinToString(",")).apply()
+    }
+    fun status(c:Context):Map<String,Any>{
+        val m=c.getSystemService(NotificationManager::class.java)!!
+        setup(m)
+        val ch=if(Build.VERSION.SDK_INT>=26)m.getNotificationChannel(channel) else null
+        return mapOf("enabled" to SijilPush.enabled(c),"channel" to (ch==null||ch.importance>=4),
+          "tone" to (ch==null||ch.sound!=null),"full" to (Build.VERSION.SDK_INT<34||m.canUseFullScreenIntent()),
+          "bound" to prefs(c).contains("binding"),"sync" to prefs(c).getLong("last_room_sync",0),
+          "profile" to RoomSound.profile(c))
+    }
     private fun setup(manager:NotificationManager){
         if(Build.VERSION.SDK_INT<26 || manager.getNotificationChannel(channel)!=null)return
         val attrs=AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build()
@@ -53,6 +73,7 @@ internal object CallAlerts {
     @Synchronized fun dismiss(c:Context,id:String){
         val p=prefs(c)
         if(id.isEmpty() || p.getString(ringing,null)!=id)return
+        remember(c,id)
         p.edit().remove(ringing).apply()
         c.getSystemService(NotificationManager::class.java)?.cancel(notificationId)
     }
@@ -77,18 +98,22 @@ internal object CallAlerts {
     }
 
     @Suppress("DEPRECATION")
-    fun show(c:Context,n:JSONObject):Boolean {
+    @Synchronized fun show(c:Context,n:JSONObject):Boolean {
         val id=n.getString("meeting")
         val project=n.getString("project")
         val staff=n.getBoolean("staff")
         val p=prefs(c)
         if(n.getString("kind")=="callEnd"){
+            remember(c,id)
             dismiss(c,id)
             if(p.getString("answered",null)==id)p.edit().remove("answered").apply()
             p.edit().putString("ended_call",id).apply()
             return true
         }
         val seconds=n.optInt("remaining").coerceIn(0,40)
+        if(p.getString("answered_calls","").orEmpty().split(',').contains(id)||current(c,id))return true
+        if(SijilRuntime.visible && room=="$project:$staff"){remember(c,id);return true}
+        if(!p.getBoolean("ring_allowed",true)||!SijilPush.enabled(c))return true
         if(busy || seconds==0 || p.getString("ended_call",null)==id || (SijilRuntime.visible && room=="$project:$staff"))return true
         val manager=c.getSystemService(NotificationManager::class.java)?:return false
         setup(manager)
@@ -96,10 +121,7 @@ internal object CallAlerts {
         val uri=RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
         val attrs=AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build()
         val flags=PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        val label=if(runCatching {
-            val auth=JSONObject(SijilRuntime.load(c)?:return@runCatching true).getJSONObject("auth")
-            PinStore(c).run("status",mapOf("user" to auth.getString("username")))==true
-        }.getOrDefault(true))"مكالمة جماعية واردة" else n.getString("title")
+        val label=if(isPrivate(c))"مكالمة واردة من سِجلّ" else n.getString("title")
         fun screen(action:String)=PendingIntent.getActivity(c,id.hashCode(),
             Intent(c,CallScreen::class.java).setAction(action).putExtra("meeting",id).putExtra("label",label)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),flags)
@@ -108,11 +130,24 @@ internal object CallAlerts {
         val reject=PendingIntent.getBroadcast(c,id.hashCode(),Intent(c,DeclineCall::class.java)
             .addFlags(Intent.FLAG_RECEIVER_FOREGROUND).putExtra("meeting",id),flags)
         val title=label
-        val builder=if(Build.VERSION.SDK_INT>=26)Notification.Builder(c,channel)
+        var activeChannel=channel
+        if(Build.VERSION.SDK_INT>=26 && RoomSound.profile(c)=="pack"){
+            val old=manager.getNotificationChannel(channel)
+            if(old?.sound==uri && old.importance>=NotificationManager.IMPORTANCE_HIGH){
+                val name="sijil_call_pack_1"
+                if(manager.getNotificationChannel(name)==null)manager.createNotificationChannel(NotificationChannel(name,"مكالمات سِجلّ",4).apply{
+                    setSound(RoomSound.uri(c,"incoming_call"),attrs)
+                    enableVibration(old.shouldVibrate())
+                })
+                activeChannel=name
+                if(manager.getNotificationChannel(name)?.importance==0)return true
+            }
+        }
+        val builder=if(Build.VERSION.SDK_INT>=26)Notification.Builder(c,activeChannel)
             else Notification.Builder(c).setSound(uri,attrs).setPriority(Notification.PRIORITY_MAX)
         builder.setSmallIcon(SijilRuntime.statusIcon(c)).setCategory(Notification.CATEGORY_CALL)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setOngoing(true).setContentIntent(show)
-            .setContentTitle(title).setContentText(n.getString("body")).setDeleteIntent(reject)
+            .setContentTitle(title).setContentText("ردّ صوتي أو رفض").setDeleteIntent(reject)
         if(Build.VERSION.SDK_INT<34 || manager.canUseFullScreenIntent()) builder.setFullScreenIntent(show,true)
         if(Build.VERSION.SDK_INT>=26)builder.setTimeoutAfter(seconds*1000L)
         if(Build.VERSION.SDK_INT>=31){
@@ -126,7 +161,16 @@ internal object CallAlerts {
             .remove("answered").putLong("ring_until",System.currentTimeMillis()+seconds*1000L).commit()
         val notification=builder.build()
         notification.flags=notification.flags or Notification.FLAG_INSISTENT
+        val host=foreground.get()
+        val here=host!=null && SijilRuntime.visible && !host.isFinishing && c.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked==false
+        if(here)notification.fullScreenIntent=null
         manager.notify(notificationId,notification)
+        if(here)host?.runOnUiThread {
+            if(SijilRuntime.visible && current(c,id)&&!busy && room!="$project:$staff")
+                runCatching { host.startActivity(Intent(host,CallScreen::class.java).setAction("show")
+                    .putExtra("meeting",id).putExtra("label",label)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) }
+        }
         Handler(Looper.getMainLooper()).postDelayed({ dismiss(c,id) },seconds*1000L)
         return true
     }
@@ -156,29 +200,46 @@ class CallScreen:Activity(){
         val root=LinearLayout(this).apply {
             gravity=Gravity.CENTER
             orientation=LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(12,48,53))
+            background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xff144b53.toInt(),0xff09252f.toInt(),0xff061b23.toInt()))
+            setPadding(28,48,28,56)
         }
         fun label(text:String,size:Float)=TextView(this).apply{
             this.text=text;textSize=size;gravity=Gravity.CENTER;setTextColor(Color.WHITE);setPadding(22,28,22,28)
         }
-        root.addView(label("سِجلّ",20f))
+        root.addView(label("سِجلّ   •   مكالمة واردة",18f))
+        fun space()=root.addView(Space(this),LinearLayout.LayoutParams(1,0,1f))
+        space()
+        val diameter=(104*resources.displayMetrics.density).toInt()
+        val badge=ImageView(this).apply{
+            setImageResource(android.R.drawable.sym_action_call)
+            setColorFilter(Color.WHITE)
+            setPadding(diameter/4,diameter/4,diameter/4,diameter/4)
+            background=android.graphics.drawable.GradientDrawable().apply{
+                shape=android.graphics.drawable.GradientDrawable.OVAL
+                setColor(0xff13616b.toInt());setStroke(5,0xff79dccc.toInt())
+            }
+        }
+        root.addView(badge,LinearLayout.LayoutParams(diameter,diameter))
         val locked=getSystemService(KeyguardManager::class.java)?.isKeyguardLocked!=false
         root.addView(label(if(locked)"مكالمة جماعية واردة" else intent.getStringExtra("label")?:"مكالمة جماعية واردة",28f))
         root.addView(label("الصوت فقط عند الرد",15f))
-        val buttons=LinearLayout(this).apply {gravity=Gravity.CENTER;setPadding(24,100,24,28)}
+        space()
+        val buttons=LinearLayout(this).apply {gravity=Gravity.CENTER;setPadding(12,16,12,28)}
         fun button(name:String,color:Int,click:()->Unit){
             buttons.addView(Button(this).apply{
-                text=name;textSize=19f;setTextColor(Color.WHITE)
+                text=name;textSize=18f; setCompoundDrawablesWithIntrinsicBounds(if(name=="رد")android.R.drawable.sym_action_call else android.R.drawable.ic_menu_close_clear_cancel,0,0,0);setTextColor(Color.WHITE)
                 background=android.graphics.drawable.GradientDrawable().apply { setColor(color);cornerRadius=88f }
                 setOnClickListener{click()}
             },LinearLayout.LayoutParams(0,(64*resources.displayMetrics.density).toInt(),1f).apply{setMargins(12,0,12,0)})
         }
         button("رفض",Color.rgb(186,48,64)){CallAlerts.dismiss(this,id);finish()}
-        button("رد",Color.rgb(0,133,104)){answer()}
+        button("رد",Color.rgb(0,109,100)){answer()}
         root.addView(buttons,LinearLayout.LayoutParams(-1,-2))
-        setContentView(root)
+        setContentView(ScrollView(this).apply{isFillViewport=true;addView(root)})
         handler.post(monitor)
     }
+    @Deprecated("Back declines the local invitation") override fun onBackPressed(){CallAlerts.dismiss(this,id);finish()}
     private fun answer(){CallAlerts.accept(this,id);finish()}
     override fun onDestroy(){handler.removeCallbacks(monitor);super.onDestroy()}
 }

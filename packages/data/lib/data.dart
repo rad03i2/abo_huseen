@@ -153,6 +153,7 @@ class Session extends ChangeNotifier {
                 'project': id,
                 'username': result['username'],
                 'notices': deviceNotices,
+                if(result['rings'] is List)'rings':result['rings'],
               })
               .catchError((_) {}),
         );

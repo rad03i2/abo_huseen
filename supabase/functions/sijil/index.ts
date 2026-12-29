@@ -204,7 +204,7 @@ Deno.serve(async (request) => {
           return await deviceAction(sql, user, session, action, args);
         },
         async communication(user: Item, query: Item) {
-          if (["chatSend","staffSend","pinRequest","pinSet"].includes(query.action) || ["join","leave"].includes(query.args?.mode)) notify = true;
+          if (["chatSend","staffSend","pinRequest","pinSet"].includes(query.action) || ["start","join","leave"].includes(query.args?.mode)) notify = true;
           return await communicate(sql, user, query, service,{url:Deno.env.get("SIJIL_TURN_URL"),key:Deno.env.get("SIJIL_TURN_SECRET")});
         },
         async load(org: string) {
