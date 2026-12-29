@@ -93,15 +93,26 @@ public final class Probe extends Activity {
                     throw new IllegalStateException("missing incoming call actions");
                 if(mgr.getNotificationChannel(n.getChannelId()).getSound()==null)
                     throw new IllegalStateException("no ringtone");
-                n.deleteIntent.send();
-                handler.postDelayed(()->{
-                    if(getSharedPreferences("sijil_private",0).contains("ring_meeting")||
-                       mgr.getActiveNotifications().length!=0)Log.e("CallProbe","decline failed");
-                    else Log.i("CallProbe","verified voice, video offer, restart, decoded levels and incoming call decline");
-                },1300);
+                // On older releases exercise the actual first (decline) action.
+                (styled ? n.deleteIntent : n.actions[0].actionIntent).send();
+                handler.postDelayed(()->checkDeclined(mgr,item.getId(),0),150);
                 return;
             }
             throw new IllegalStateException("missing call notification");
         }catch(Throwable t){Log.e("CallProbe","notification failure",t);}
+    }
+
+    // Broadcast delivery and notification removal are both asynchronous. Check
+    // this call by ID, independently of any other system-created notification.
+    private void checkDeclined(android.app.NotificationManager mgr,int id,int attempt) {
+        boolean ringing=getSharedPreferences("sijil_private",0).contains("ring_meeting");
+        boolean active=false;
+        for(android.service.notification.StatusBarNotification item:mgr.getActiveNotifications()) {
+            if(item.getId()==id) active=true;
+        }
+        if(!ringing && !active)
+            Log.i("CallProbe","verified voice, video offer, restart, decoded levels and incoming call decline");
+        else if(attempt<30) handler.postDelayed(()->checkDeclined(mgr,id,attempt+1),150);
+        else Log.e("CallProbe","decline failed: ringing="+ringing+", notification="+active);
     }
 }

@@ -106,7 +106,7 @@ internal object CallAlerts {
         val show=screen("show")
         val accept=screen("answer")
         val reject=PendingIntent.getBroadcast(c,id.hashCode(),Intent(c,DeclineCall::class.java)
-            .putExtra("meeting",id),flags)
+            .addFlags(Intent.FLAG_RECEIVER_FOREGROUND).putExtra("meeting",id),flags)
         val title=label
         val builder=if(Build.VERSION.SDK_INT>=26)Notification.Builder(c,channel)
             else Notification.Builder(c).setSound(uri,attrs).setPriority(Notification.PRIORITY_MAX)
