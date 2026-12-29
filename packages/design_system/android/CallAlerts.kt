@@ -157,35 +157,45 @@ internal object CallAlerts {
                 if(manager.getNotificationChannel(name)?.importance==0)return true
             }
         }
-        val builder=if(Build.VERSION.SDK_INT>=26)Notification.Builder(c,activeChannel)
-            else Notification.Builder(c).setSound(uri,attrs).setPriority(Notification.PRIORITY_MAX)
-        builder.setSmallIcon(SijilRuntime.statusIcon(c)).setCategory(Notification.CATEGORY_CALL)
-            .setVisibility(Notification.VISIBILITY_PRIVATE).setOngoing(true).setContentIntent(show)
-            .setContentTitle(title).setContentText("ردّ صوتي أو رفض").setDeleteIntent(reject)
-        if(Build.VERSION.SDK_INT<34 || manager.canUseFullScreenIntent()) builder.setFullScreenIntent(show,true)
-        if(Build.VERSION.SDK_INT>=26)builder.setTimeoutAfter(seconds*1000L)
-        if(Build.VERSION.SDK_INT>=31){
-            builder.setStyle(Notification.CallStyle.forIncomingCall(Person.Builder().setName(title).build(),reject,accept))
-        }else {
-            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel,"رفض",reject)
-                .addAction(android.R.drawable.sym_action_call,"رد",accept)
+        // CallStyle needs a full-screen intent when no ongoing foreground
+        // service owns the call. Use explicit actions for the in-app screen
+        // and for devices where the user has not enabled full-screen alerts.
+        fun post(full:Boolean){
+            val builder=if(Build.VERSION.SDK_INT>=26)Notification.Builder(c,activeChannel)
+                else Notification.Builder(c).setSound(uri,attrs).setPriority(Notification.PRIORITY_MAX)
+            builder.setSmallIcon(SijilRuntime.statusIcon(c)).setCategory(Notification.CATEGORY_CALL)
+                .setVisibility(Notification.VISIBILITY_PRIVATE).setOngoing(true).setContentIntent(show)
+                .setContentTitle(title).setContentText("ردّ صوتي أو رفض").setDeleteIntent(reject)
+            if(full) builder.setFullScreenIntent(show,true)
+            if(Build.VERSION.SDK_INT>=26)builder.setTimeoutAfter(seconds*1000L)
+            if(full && Build.VERSION.SDK_INT>=31){
+                builder.setStyle(Notification.CallStyle.forIncomingCall(Person.Builder().setName(title).build(),reject,accept))
+            }else {
+                builder.addAction(android.R.drawable.ic_menu_close_clear_cancel,"رفض",reject)
+                    .addAction(android.R.drawable.sym_action_call,"رد",accept)
+            }
+            val notification=builder.build()
+            notification.flags=notification.flags or Notification.FLAG_INSISTENT
+            manager.notify(notificationId,notification)
         }
         val token=session(c)?:java.util.UUID.randomUUID().toString()
         p.edit().putString(ringing,id).putString("ring_session",token).putString("ring_binding",token)
             .putLong("ring_seq",n.optLong("seq"))
             .putString("ring_project",project).putBoolean("ring_staff",staff)
             .remove("answered").putLong("ring_until",System.currentTimeMillis()+seconds*1000L).commit()
-        val notification=builder.build()
-        notification.flags=notification.flags or Notification.FLAG_INSISTENT
         val host=foreground.get()
         val here=host!=null && SijilRuntime.visible && !host.isFinishing && c.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked==false
-        if(here)notification.fullScreenIntent=null
-        manager.notify(notificationId,notification)
         if(here)host?.runOnUiThread {
             if(SijilRuntime.visible && current(c,id)&&!busy && room!="$project:$staff")
                 runCatching { host.startActivity(Intent(host,CallScreen::class.java).setAction("show")
                     .putExtra("meeting",id).putExtra("label",label)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) }
+        }
+        val full=!here && (Build.VERSION.SDK_INT<34 || runCatching { manager.canUseFullScreenIntent() }.getOrDefault(false))
+        val posted=runCatching { post(full) }.isSuccess || (full && runCatching { post(false) }.isSuccess)
+        if(!posted && !here){
+            if(p.getString(ringing,null)==id)p.edit().remove(ringing).apply()
+            return false
         }
         Handler(Looper.getMainLooper()).postDelayed({ dismiss(c,id) },seconds*1000L)
         return true
