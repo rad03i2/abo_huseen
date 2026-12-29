@@ -115,12 +115,11 @@ class _GateState extends State<_Gate> with WidgetsBindingObserver {
           'takeAnswer',
           user,
         );
-        if (answer == null ||
-            !mounted ||
-            blocked ||
-            !nav.mounted ||
-            s.locked ||
-            !s.active)
+        if (answer == null) {
+          await openRoomNotice(nav);
+          return;
+        }
+        if (!mounted || blocked || !nav.mounted || s.locked || !s.active)
           return;
         await nav.push(
           MaterialPageRoute(
@@ -139,6 +138,58 @@ class _GateState extends State<_Gate> with WidgetsBindingObserver {
       }
     });
     WidgetsBinding.instance.scheduleFrame();
+  }
+
+  Future<void> openRoomNotice(NavigatorState nav) async {
+    final generation = s.generation;
+    bool safe() =>
+        mounted &&
+        nav.mounted &&
+        !blocked &&
+        !s.locked &&
+        s.active &&
+        generation == s.generation &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    if (!safe()) return;
+    final route = await runtime.invokeMapMethod<String, dynamic>(
+      'takeChat',
+      user,
+    );
+    if (!safe() || route == null) return;
+    final project = route['project'] as String;
+    final staff = route['staff'] == true;
+    try {
+      final access = await s.call({
+        'project': project,
+        'action': staff ? 'staffComm' : 'comm',
+        'args': {'summary': true, 'splitInbox': true},
+      });
+      if (!safe() || access['project'] != project || access['username'] != user)
+        return;
+      if (s.project['id'] != project) {
+        if (!await confirm(
+              nav.overlay!.context,
+              'فتح مجموعة أخرى؟',
+              'تحتاج هذه الرسالة إلى تبديل المشروع. سيبقى مشروعك الحالي محفوظاً.',
+              ok: 'تبديل',
+            ) ||
+            !safe())
+          return;
+        await s.refresh(projectId: project, useCache: false);
+      }
+      if (!safe() || s.project['id'] != project) return;
+      unawaited(
+        nav.push<void>(
+          MaterialPageRoute(
+            builder: (_) =>
+                _Communication(s, true, project, staff, notice: route['seq']),
+          ),
+        ),
+      );
+    } catch (_) {
+      if (safe())
+        message(nav.overlay!.context, 'تعذّر التحقق من صلاحية فتح المجموعة');
+    }
   }
 
   void unlock() {

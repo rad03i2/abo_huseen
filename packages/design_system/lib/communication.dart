@@ -71,8 +71,10 @@ class _Communication extends StatefulWidget {
     this.project,
     this.staff, {
     this.inMeeting = false,
+    this.notice,
   });
   final bool inMeeting;
+  final int? notice;
   final bool staff;
   final Session s;
   final bool chat;
@@ -221,6 +223,13 @@ class _CommunicationState extends State<_Communication>
       if (!mounted || !valid) return;
       await mark();
       if (mounted && valid) await load();
+      final target = widget.notice;
+      if (target != null &&
+          target > 0 &&
+          mounted &&
+          valid &&
+          room['tools'] == true)
+        await archive(source: target);
     });
   }
 
@@ -238,6 +247,8 @@ class _CommunicationState extends State<_Communication>
     searchTimer?.cancel();
     player?.cancel();
     visibilityCheck?.cancel();
+    meter?.cancel();
+    amplitudes.dispose();
     position.dispose();
     playbackEpoch++;
     focus.dispose();
@@ -280,6 +291,7 @@ class _CommunicationState extends State<_Communication>
     try {
       await action('comm');
       if (!mounted || !valid) return;
+      if (room['quiet'] == true && capturing) await finish(false);
       for (final msg in rows(room['messages'])) {
         if (msg['removed'] == true || msg['hidden'] == true) {
           media.remove(msg['seq']);
@@ -455,7 +467,10 @@ class _CommunicationState extends State<_Communication>
     if (!on && lastKey == null) return;
     lastKey = on ? now : null;
     unawaited(
-      extra('Typing', {'active': on}).then<void>((_) {}).catchError((_) {}),
+      extra('Typing', {
+        'active': on,
+        'recording': capturing,
+      }).then<void>((_) {}).catchError((_) {}),
     );
   }
 
@@ -653,12 +668,85 @@ class _CommunicationState extends State<_Communication>
     }
   }
 
+  Timer? meter;
+  bool hold = false, lockedRecording = false, openingRecorder = false;
+  bool? released;
+  Offset? startPoint;
+  int? pointer;
+  final amplitudes = ValueNotifier<List<double>>([]);
+  void endHold(bool keep) {
+    if (!hold) return;
+    hold = false;
+    if (openingRecorder) {
+      released = keep;
+      return;
+    }
+    if (capturing) unawaited(finish(keep));
+  }
+
+  Widget recordingButton() {
+    if (busy || widget.inMeeting)
+      return const IconButton.filled(
+        onPressed: null,
+        icon: Icon(Icons.mic_rounded),
+      );
+    return Listener(
+      onPointerDown: (e) {
+        pointer = e.pointer;
+        startPoint = e.position;
+      },
+      child: GestureDetector(
+        onLongPress: () {
+          if (busy || widget.inMeeting || capturing) return;
+          hold = true;
+          unawaited(startRecording());
+        },
+        child: Tooltip(
+          message: 'تسجيل صوتي',
+          triggerMode: TooltipTriggerMode.manual,
+          child: IconButton.filled(
+            onPressed: startRecording,
+            icon: const Icon(Icons.mic_rounded),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget recordingGestures() => Listener(
+    onPointerUp: (e) {
+      if (e.pointer == pointer) endHold(true);
+    },
+    onPointerCancel: (e) {
+      if (e.pointer == pointer) endHold(false);
+    },
+    onPointerMove: (e) {
+      if (!hold || pointer != e.pointer || startPoint == null) return;
+      final shift = e.position - startPoint!;
+      if (shift.dx.abs() > 72)
+        endHold(false);
+      else if (shift.dy < -54) {
+        setState(() {
+          hold = false;
+          lockedRecording = true;
+        });
+      }
+    },
+    child: composer(),
+  );
   Future<void> startRecording() async {
-    if (busy || capturing) return;
+    if (busy || capturing || widget.inMeeting) return;
+    openingRecorder = true;
+    released = null;
+    lockedRecording = false;
     setState(() => busy = true);
     try {
       await runtime.invokeMethod('recordVoice');
-      if (!mounted || !valid) {
+      if (!mounted ||
+          !valid ||
+          room['quiet'] == true ||
+          released != null ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
         await runtime.invokeMethod('finishVoice', false);
         return;
       }
@@ -669,14 +757,38 @@ class _CommunicationState extends State<_Communication>
         seconds = 0;
         playing = null;
       });
+      lastKey = null;
+      typing(true);
+      amplitudes.value = [];
+      bool reading = false;
+      meter = Timer.periodic(const Duration(milliseconds: 125), (t) async {
+        if (reading || !capturing || !mounted) return;
+        reading = true;
+        try {
+          final amp = await runtime.invokeMethod<int>('voiceAmplitude');
+          if (mounted && capturing && meter == t && amp != null) {
+            final v = amplitudes.value;
+            amplitudes.value = [
+              ...v.skip(v.length >= 40 ? 1 : 0),
+              (amp / 20000).clamp(0.0, 1.0),
+            ];
+          }
+        } catch (_) {
+        } finally {
+          reading = false;
+        }
+      });
       timer = Timer.periodic(const Duration(seconds: 1), (t) {
         if (!mounted) return;
         setState(() => seconds++);
+        if (seconds % 3 == 0) typing(true);
         if (seconds >= 60) unawaited(finish(true));
       });
     } catch (_) {
       if (mounted) message(context, 'تعذّر التسجيل. تأكد من إذن الميكروفون');
     } finally {
+      openingRecorder = false;
+      if (!capturing) hold = false;
       if (mounted) setState(() => busy = false);
     }
   }
@@ -684,6 +796,9 @@ class _CommunicationState extends State<_Communication>
   Future<void> finish(bool keep) async {
     if (!capturing) return;
     timer?.cancel();
+    meter?.cancel();
+    hold = false;
+    typing(false);
     setState(() {
       capturing = false;
       busy = true;
@@ -1274,14 +1389,33 @@ class _CommunicationState extends State<_Communication>
                   icon: const Icon(Icons.delete_outline, color: red),
                   onPressed: () => finish(false),
                 ),
-                const Icon(Icons.mic, color: red),
+                Icon(lockedRecording ? Icons.lock : Icons.mic, color: red),
                 const SizedBox(width: 6),
-                Text('تسجيل • $seconds ث'),
-                const Spacer(),
-                TextButton.icon(
+                Text(_timeCode(seconds * 1000)),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ValueListenableBuilder<List<double>>(
+                        valueListenable: amplitudes,
+                        builder: (_, v, _) => CustomPaint(
+                          size: const Size(double.infinity, 26),
+                          painter: _WavePainter(v, 0),
+                        ),
+                      ),
+                      if (hold)
+                        Text(
+                          'ارفع للتثبيت، اسحب جانباً للإلغاء',
+                          style: font(11),
+                        ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'إنهاء التسجيل',
                   onPressed: () => finish(true),
-                  icon: const Icon(Icons.stop_circle),
-                  label: const Text('إنهاء التسجيل'),
+                  icon: const Icon(Icons.stop_circle, color: teal),
                 ),
               ],
             )
@@ -1380,11 +1514,7 @@ class _CommunicationState extends State<_Communication>
                 if (text.text.trim().isEmpty &&
                     recording == null &&
                     photo == null)
-                  IconButton.filled(
-                    tooltip: 'تسجيل صوتي',
-                    onPressed: busy || widget.inMeeting ? null : startRecording,
-                    icon: const Icon(Icons.mic_rounded),
-                  )
+                  recordingButton()
                 else
                   IconButton.filled(
                     tooltip: 'إرسال الرسالة',
@@ -1476,8 +1606,12 @@ class _CommunicationState extends State<_Communication>
               ),
               Text(
                 chat &&
-                        room['typing'] is List &&
-                        (room['typing'] as List).isNotEmpty
+                        room['recording'] is List &&
+                        (room['recording'] as List).isNotEmpty
+                    ? "${room['recording'].first} يسجّل صوتاً…"
+                    : chat &&
+                          room['typing'] is List &&
+                          (room['typing'] as List).isNotEmpty
                     ? "${(room['typing'] as List).take(2).join('، ')} يكتب…"
                     : chat
                     ? s.offline
@@ -1707,7 +1841,7 @@ class _CommunicationState extends State<_Communication>
                             padding: EdgeInsets.all(16),
                             child: Text('كتم المدير مشاركتك • للقراءة فقط'),
                           )
-                        : composer(),
+                        : recordingGestures(),
                 ],
               ),
       ),

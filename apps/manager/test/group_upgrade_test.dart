@@ -12,7 +12,7 @@ class ChatFixture implements Transport {
   final calls = <RowData>[];
   Completer<void>? sendGate;
   bool manager = false, active = false, grant = false;
-  bool demoMeeting = false;
+  bool demoMeeting = false, expired = false;
   int last = 7;
   int total = 2;
   RowData person(int i) => {
@@ -28,7 +28,7 @@ class ChatFixture implements Transport {
     calls.add(q);
     if (q['action'] == 'chatSend') await sendGate?.future;
     if (q["action"] == "chatCall" && q["args"]["mode"] == "inspect")
-      return {"live": true, "ring": true};
+      return expired ? {"ended": true} : {"live": true, "ring": true};
     if (q['action'] == 'chatCall')
       return {
         'meeting': 'live',
@@ -140,6 +140,10 @@ void main() {
           return {'packets': [], 'connected': 1};
         case 'meters':
           return <String, double>{'device': .05};
+        case 'voiceAmplitude':
+          return 7200;
+        case 'finishVoice':
+          return call.arguments == true ? dot : null;
         case 'waveform':
           return {
             'duration': 800,
@@ -178,6 +182,49 @@ void main() {
     return s;
   }
 
+  testWidgets('Ended invitations never request microphone', (t) async {
+    final calls = <MethodCall>[];
+    final api = ChatFixture()
+      ..active = true
+      ..demoMeeting = true
+      ..expired = true;
+    await open(t, api, calls);
+    await t.tap(find.text('انضمام'));
+    await t.pumpAndSettle();
+    expect(
+      calls.where(
+        (c) => c.method == 'callPermission' || c.method == 'callStart',
+      ),
+      isEmpty,
+    );
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('Hold, slide to cancel or lock, review without sending', (
+    t,
+  ) async {
+    final api = ChatFixture();
+    final calls = <MethodCall>[];
+    await open(t, api, calls);
+    for (final lock in [false, true]) {
+      final finger = await t.startGesture(
+        t.getCenter(find.byTooltip('تسجيل صوتي')),
+      );
+      await t.pump(const Duration(milliseconds: 630));
+      await t.pump(const Duration(milliseconds: 300));
+      expect(find.byTooltip('إنهاء التسجيل'), findsOneWidget);
+      await finger.moveBy(lock ? const Offset(0, -90) : const Offset(90, 0));
+      await finger.up();
+      await t.pump();
+      if (lock) {
+        expect(find.byTooltip('إنهاء التسجيل'), findsOneWidget);
+        await t.tap(find.byTooltip('إنهاء التسجيل'));
+      }
+      await t.pumpAndSettle();
+      expect(calls.lastWhere((m) => m.method == 'finishVoice').arguments, lock);
+    }
+    expect(api.calls.where((q) => q['action'] == 'chatSend'), isEmpty);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets('New draft survives delayed acknowledgement', (t) async {
     final api = ChatFixture()..sendGate = Completer<void>();
     final s = await open(t, api, []);

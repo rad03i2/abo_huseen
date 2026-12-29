@@ -720,6 +720,9 @@ class Session extends ChangeNotifier {
       }
       if (r['projects'] is List) {
         final allowed = rows(r['projects']).map((p) => p['id']).toSet();
+        _journal.drafts.removeWhere(
+          (key, value) => !allowed.contains(key.split(':').first),
+        );
         _journal.views.removeWhere(
           (v) => !allowed.contains(v['project']?['id']),
         );

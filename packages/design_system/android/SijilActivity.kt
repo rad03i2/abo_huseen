@@ -137,7 +137,10 @@ open class SijilActivity : FlutterActivity() {
 
     private var inviteChannel: MethodChannel? = null
     private var pendingLink: String? = null
+    private var roomTap: String? = null
     private fun receiveLink(source: Intent?) {
+        source?.getStringExtra("sijilRoom")?.takeIf{it.length==36}?.let { roomTap=it }
+        source?.removeExtra("sijilRoom")
         if (source?.action != Intent.ACTION_VIEW) return
         val link = source.dataString?.takeIf { it.length <= 256 } ?: return
         source.data = null
@@ -435,6 +438,12 @@ open class SijilActivity : FlutterActivity() {
                   jpeg(Bitmap.createBitmap(src,0,0,src.width,src.height,Matrix().apply{postRotate(90f)},true))
               }
               "viewingRoom"->{CallAlerts.room=call.arguments as String;result.success(null)}
+              "takeChat"->{
+                  val token=roomTap
+                  roomTap=null
+                  if(token==null)result.success(null)
+                  else background(result){synchronized(SijilRuntime){RoomSound.take(app,token,call.arguments as String)}}
+              }
               "takeAnswer"->result.success(synchronized(SijilRuntime){CallAlerts.take(app,call.arguments as String)})
               "callPermission"->conversation.request(837,result)
               "callStart"->{
@@ -454,6 +463,7 @@ open class SijilActivity : FlutterActivity() {
               "callControl"->{callAudio.controls(call.argument<Boolean>("mute")!!,call.argument<Boolean>("speaker")!!);result.success(null)}
               "callSync"->result.success(callAudio.exchange(call.arguments as Map<*,*>))
               "callEnd"->{CallAlerts.busy=false;callAudio.close();result.success(null)}
+              "voiceAmplitude"->result.success(conversation.amplitude())
               "recordVoice"->conversation.request(836,result)
               "finishVoice"->result.success(conversation.stopRecord(call.arguments==true))
               "waveform"->background(result,VoicePeaks.decoder){ VoicePeaks.read(app.cacheDir, call.arguments as ByteArray) }

@@ -210,9 +210,9 @@ export async function communicate(sql,u,q,secret=testSecret,relay={}){
    const [blocked]=await sql`select 1 from sijil.room_state where project=${p} and org=${u.org} and staff=${staff} and account=${u.uid} and quiet and (quiet_until is null or quiet_until>now())`;
    check(!blocked,"المجموعة للقراءة فقط");
    if(op==="chatTyping"){
-     await sql`insert into sijil.room_state(org,project,staff,account,typing_until)
-       values(${u.org},${p},${staff},${u.uid},case when ${a.active===true} then now()+interval '6 seconds' end)
-       on conflict(org,project,staff,account) do update set typing_until=excluded.typing_until where not sijil.room_state.quiet or sijil.room_state.quiet_until<=now()`;
+     await sql`insert into sijil.room_state(org,project,staff,account,typing_until,recording)
+       values(${u.org},${p},${staff},${u.uid},case when ${a.active===true} then now()+interval '6 seconds' end,${a.recording===true})
+       on conflict(org,project,staff,account) do update set typing_until=excluded.typing_until,recording=excluded.recording where not sijil.room_state.quiet or sijil.room_state.quiet_until<=now()`;
      return {ok:true};
    }
    if(op==="chatSend")await sql`update sijil.room_state set typing_until=null where project=${p} and org=${u.org} and staff=${staff} and account=${u.uid}`;
@@ -307,7 +307,7 @@ export async function communicate(sql,u,q,secret=testSecret,relay={}){
  if(q.action==="commRead"){
    const through=cap(a.through??a.seq);
    check(through<9007199254740991,"حدد الإشعار");
-   await sql`update sijil.inbox set read_at=now() where org=${u.org} and project=${p} and recipient=${u.uid} and (${split}=false or kind<>'chat') and seq<=${through} and (${a.seq!=null}=false or seq=${through}) and read_at is null`;
+   await sql`update sijil.inbox set read_at=now() where org=${u.org} and project=${p} and recipient=${u.uid} and (not staff or ${!me.worker}) and (${split}=false or kind<>'chat') and seq<=${through} and (${a.seq!=null}=false or seq=${through}) and read_at is null`;
  }
  if(op==="chatRead"){
    const through=cap(a.through);
@@ -317,7 +317,7 @@ export async function communicate(sql,u,q,secret=testSecret,relay={}){
    else await sql`insert into sijil.chat_reads values(${u.org},${p},${u.uid},${last.seq}) on conflict(org,project,recipient) do update set last_seq=greatest(sijil.chat_reads.last_seq,excluded.last_seq)`;
    await sql`update sijil.inbox set read_at=now() where org=${u.org} and project=${p} and recipient=${u.uid} and chat_seq<=${last.seq} and chat_seq in (select seq from sijil.chat_messages where staff=${staff} and project=${p} and org=${u.org}) and read_at is null`;
  }
- const [count]=await sql`select count(*)::int as n from sijil.inbox where kind<>'callEnd' and org=${u.org} and project=${p} and recipient=${u.uid} and (${split}=false or kind<>'chat') and read_at is null`;
+ const [count]=await sql`select count(*)::int as n from sijil.inbox where kind<>'callEnd' and (not staff or ${!me.worker}) and org=${u.org} and project=${p} and recipient=${u.uid} and (${split}=false or kind<>'chat') and read_at is null`;
  const [chat]=await sql`select count(*)::int as n from sijil.chat_messages where org=${u.org} and project=${p} and staff=${staff} and sender<>${u.uid}
  and seq>coalesce(case when ${staff} then (select last_seq from sijil.staff_reads where org=${u.org} and project=${p} and recipient=${u.uid})
  else (select last_seq from sijil.chat_reads where org=${u.org} and project=${p} and recipient=${u.uid}) end,0)`;
@@ -327,9 +327,9 @@ export async function communicate(sql,u,q,secret=testSecret,relay={}){
  from sijil.chat_messages m left join sijil.chat_messages r on r.seq=m.reply and not r.removed and m.org=r.org and m.project=r.project and m.staff=r.staff
  where m.org=${u.org} and m.project=${p} and m.staff=${staff} and m.seq<${cap(a.beforeMessage)} order by m.seq desc limit 60`;
  const notices=await sql`select seq::float8 as seq,kind,title,body,created::text,read_at is not null as read
- from sijil.inbox where kind<>'callEnd' and org=${u.org} and project=${p} and recipient=${u.uid} and (${split}=false or kind<>'chat') and seq<${cap(a.beforeNotice)} order by seq desc limit 60`;
- const deviceNotices=split&&!a.beforeMessage&&!a.beforeNotice?await sql`select seq::float8 as seq,kind,staff,title,body,created::text,read_at is not null as read
- from sijil.inbox where kind<>'callEnd' and org=${u.org} and project=${p} and recipient=${u.uid} order by seq desc limit 60`:undefined;
+ from sijil.inbox where kind<>'callEnd' and (not staff or ${!me.worker}) and org=${u.org} and project=${p} and recipient=${u.uid} and (${split}=false or kind<>'chat') and seq<${cap(a.beforeNotice)} order by seq desc limit 60`;
+ const deviceNotices=split&&!a.beforeMessage&&!a.beforeNotice?await sql`select seq::float8 as seq,kind,staff,chat_seq::float8 as "chatSeq",title,body,created::text,read_at is not null as read
+ from sijil.inbox where kind<>'callEnd' and (not staff or ${!me.worker}) and org=${u.org} and project=${p} and recipient=${u.uid} order by seq desc limit 60`:undefined;
  if(split&& !me.worker)for(const notice of notices){
    if(notice.kind!=="request")continue;
    const match=members.filter(m=>m.worker&&notice.title==="طلب من "+m.name);
@@ -368,9 +368,10 @@ export async function communicate(sql,u,q,secret=testSecret,relay={}){
    await sql`select recipient,last_seq::float8 as last from sijil.chat_reads where org=${u.org} and project=${p} and last_seq>0`;
  const readers=marks.flatMap(r=>byAccount.has(r.recipient)?[{...describe(byAccount.get(r.recipient)),lastSeq:r.last}]:[]);
  // Supervisors can administer worker call grants but cannot enumerate other administrators.
- const states=await sql`select account,quiet and (quiet_until is null or quiet_until>now()) as quiet,typing_until>now() as typing from sijil.room_state where org=${u.org} and project=${p} and staff=${staff} and (quiet or typing_until>now())`;
+ const states=await sql`select account,quiet and (quiet_until is null or quiet_until>now()) as quiet,recording,typing_until>now() as typing from sijil.room_state where org=${u.org} and project=${p} and staff=${staff} and (quiet or typing_until>now())`;
  const quiet=new Set(states.filter(x=>x.quiet).map(x=>x.account));
- const typing=states.filter(x=>!x.quiet&&x.typing&&x.account!==u.uid&&byAccount.has(x.account)).map(x=>byAccount.get(x.account).name);
+ const recording=states.filter(x=>x.recording&&!x.quiet&&x.typing&&x.account!==u.uid&&byAccount.has(x.account)).map(x=>byAccount.get(x.account).name);
+ const typing=states.filter(x=>!x.recording&&!x.quiet&&x.typing&&x.account!==u.uid&&byAccount.has(x.account)).map(x=>byAccount.get(x.account).name);
  const roster=me.worker||me.supervisor&&staff?undefined:members.filter(m=>!me.supervisor||m.worker)
    .map(m=>({...describe(m),quiet:quiet.has(m.uid),canStart:!m.worker||allowed.has(m.uid)}));
  const rings=split&&!staff&&!a.beforeMessage&&!a.beforeNotice?await sql`
@@ -381,7 +382,7 @@ export async function communicate(sql,u,q,secret=testSecret,relay={}){
    and (not i.staff or ${!me.worker}) order by i.seq desc limit 2`:undefined;
  const ended=rings?await sql`select distinct meeting from sijil.inbox where org=${u.org} and project=${p} and recipient=${u.uid} and kind='callEnd'
    and created>now()-interval '60 seconds' and (not staff or ${!me.worker}) limit 16`:undefined;
- return {endedCalls:ended?.map(x=>x.meeting),tools:true,pins,admin:!me.worker&&!me.supervisor,rings,participants:active?.participants??0,members:roster,typing,quiet:quiet.has(u.uid),meeting:active?.meeting,canStart,callActive:!!active,readers,photos,deviceNotices,project:p,username:u.name,unread:count.n,chatUnread:chat.n,messages,notices,memberCount:members.length};
+ return {endedCalls:ended?.map(x=>x.meeting),tools:true,pins,admin:!me.worker&&!me.supervisor,rings,participants:active?.participants??0,members:roster,typing,recording,quiet:quiet.has(u.uid),meeting:active?.meeting,canStart,callActive:!!active,readers,photos,deviceNotices,project:p,username:u.name,unread:count.n,chatUnread:chat.n,messages,notices,memberCount:members.length};
 }
 export async function publishNotices(sql,db,u,delta){
  const event=delta.audit.at(-1);if(!event?.project)return;

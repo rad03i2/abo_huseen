@@ -233,6 +233,55 @@ test("private project chat, idempotent sending, unread counts and personal payme
    assert.equal((await op(maher,"comm")).quiet,true);
    await sql`update sijil.room_state set quiet_until=now()-interval '1 minute' where account=${u1}`;
    assert.equal((await op(maher,"comm")).quiet,false);
+   await op(manager,'chatCall',{mode:'leave',endpoint:next.endpoint});
+   const startTime=performance.now();
+   for(let n=0;n<20;n++){
+     const launch={mode:"start",key:id()};
+     const room=await op(manager,'chatCall',launch);
+     assert.equal((await op(manager,'chatCall',launch)).meeting,room.meeting);
+     await op(taha,'chatCall',{mode:'join',meeting:room.meeting,intent:'accept',incoming:true,key:id()});
+     await op(manager,'chatCall',{mode:'leave',endpoint:room.endpoint});
+     assert.equal((await op(maher,'chatCall',{mode:'inspect',meeting:room.meeting})).ended,true);
+     assert.equal((await op(manager,'chatCall',launch)).ended,true);
+   }
+   console.log('20 meeting lifecycles',Math.round(performance.now()-startTime),'ms');
+   const isolatedSite=id();
+   await sql`insert into sijil.projects values(${org},${isolatedSite},'{"name":"other"}'::jsonb)`;
+   for(const user of [leadUser,maher,taha])await assert.rejects(communicate(sql,user,{project:isolatedSite,action:'chatTools',args:{task:'find'}}));
+   const group=[maher,taha,leadUser];
+   for(let i=0;i<5;i++){
+    const w=id(),uid=id(),name="member"+i;
+    await sql`insert into sijil.workers values(${org},${w},${JSON.stringify({name:"ماهر",code:"W300"+i})}::text::jsonb)`;
+    await sql`insert into sijil.assignments values(${org},${p},${w})`;
+    await sql`insert into auth.users values(${uid})`;
+    await sql`insert into sijil.memberships(uid,org,username,worker) values(${uid},${org},${name},${w})`;
+    group.push({uid,org,name,worker:w});
+   }
+   const host8=await op(manager,'chatCall',{mode:'start',key:id()});
+   const guests=[];
+   for(let n=0;n<7;n++)guests.push(await join(group[n]));
+   await assert.rejects(join(group[7]),/اكتمل/);
+   await op(group[2],'chatCall',{mode:'leave',endpoint:guests[2].endpoint});
+   assert.equal((await join(group[7])).meeting,host8.meeting);
+   await op(manager,'chatCall',{mode:'leave',endpoint:host8.endpoint});
+   console.log('Eight seats, ninth rejected, free seat reclaimed');
+   const before=performance.now();
+   const delivered=[];
+   for(let i=0;i<100;i++){
+      const ack=await op(manager,'chatSend',{message:"تأكيد 👷🏽‍♂️ DWG-12 ٠٧٥٠",key:id(),splitInbox:true});
+      delivered.push(ack.messages[0].seq);
+   }
+   const page1=await op(maher,'comm');
+   const page2=await op(maher,'comm',{beforeMessage:page1.messages.at(-1).seq});
+   assert.deepEqual([...page1.messages,...page2.messages].slice(0,100).map(x=>x.seq),delivered.reverse());
+   console.log('100 distinct messages + ordered pages',Math.round(performance.now()-before),'ms');
+   const justOne=await op(manager,"chatSend",{...mention,key:id()});
+   const [tags]=await sql`select count(*)::int as n from sijil.inbox where chat_seq=${justOne.messages[0].seq} and title like '%أشار إليك'`;
+   assert.equal(tags.n,1);
+   const lost=group.at(-1);
+   await sql`delete from sijil.assignments where worker=${lost.worker}`;
+   for(const action of ['comm','chatTools','chatMedia','chatCall','chatSend','chatNames'])await assert.rejects(op(lost,action,{seq:ref,task:"find",mode:"join"}),/صلاحية/);
+   console.log('Duplicate names, scoped mention and assignment removal passed');
    await db.exec("set role authenticated");await assert.rejects(db.query("select * from sijil.group_marks"),/permission denied/);
    await db.exec("set role authenticated");await assert.rejects(db.query("select * from sijil.inbox"),/permission denied/);
  }finally{await db.close();}

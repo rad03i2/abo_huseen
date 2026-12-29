@@ -16,13 +16,15 @@ export async function deviceAction(sql, user, sessionId, action, args) {
       cleanId(args.binding) && Number.isSafeInteger(args.seq) && args.seq > 0,
     );
     const [notice] = await sql`
-      select i.title,i.body,i.kind,i.meeting,i.project,i.staff,
+      select i.title,i.body,i.kind,i.meeting,i.project,i.staff,i.chat_seq::float8 as "chatSeq",
         greatest(0,ceil(extract(epoch from i.created+interval '40 seconds'-now())))::int as remaining
       from sijil.inbox i
       join sijil.push_devices d on i.recipient=d.recipient
       join sijil.memberships m on m.uid=i.recipient and m.org=i.org
       where d.binding=${args.binding} and d.session_id=${sessionId} and i.recipient=${user.uid}
         and i.org=${user.org} and i.seq=${args.seq} and i.read_at is null
+        and (not i.staff or m.worker is null)
+        and (i.kind not in ('chat','call') or exists(select from sijil.projects p where p.org=i.org and p.id=i.project and coalesce(p.body->>'archived','false')<>'true'))
         and (i.kind<>'call' or (i.created>now()-interval '40 seconds' and exists (
           select from sijil.voice_members v where v.meeting=i.meeting and v.host and v.updated>now()-interval '35 seconds')))
         and (not (m.security_state ? 'supervisor') or (m.security_state->'sites') ? i.project::text)

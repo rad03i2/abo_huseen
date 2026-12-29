@@ -7,7 +7,7 @@ internal fun migrateSound(pkg: String, sound: String?): Boolean {
     return sound != null && sound.startsWith(prefix) && sound.removePrefix(prefix).toIntOrNull() != null
 }
 
-internal data class Details(val title: String, val body: String, val room:String = "")
+internal data class Details(val title: String, val body: String, val room:String = "",val message:Long=0)
 
 internal data class InboxNotice(val seq: Long, val read: Boolean, val details: Details)
 internal data class InboxState(val through: Long, val recent: String)

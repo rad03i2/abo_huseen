@@ -72,6 +72,7 @@ internal class ConversationTools(private val activity: Activity) {
             reply.error("mic", null, null)
         }
     }
+    fun amplitude():Int=runCatching{recorder?.maxAmplitude?:0}.getOrDefault(0)
     fun stopRecord(keep: Boolean): String? {
         RoomSound.recording=false
         val r = recorder ?: return null

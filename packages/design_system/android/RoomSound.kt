@@ -57,6 +57,19 @@ internal object RoomSound {
         }
         return id
     }
+    // Only an opaque single-use capability goes through the exported launcher.
+    fun take(c:Context,nonce:String,user:String):Map<String,Any>?{
+        if(nonce.length!=36 || CallAlerts.busy)return null
+        val p=prefs(c)
+        val token="room_tap_"+nonce
+        val route=p.getString(token,null)?:return null
+        p.edit().remove(token).apply()
+        val session=org.json.JSONObject(SijilRuntime.load(c)?:return null)
+        if(session.getJSONObject("auth").optString("username")!=user)return null
+        val parts=route.split(':')
+        if(parts.size!=4 || System.currentTimeMillis()-parts[3].toLong() !in 0L..86400000L)return null
+        return mapOf("project" to parts[0],"staff" to (parts[1]=="true"),"seq" to parts[2].toLong())
+    }
     @Synchronized fun chat(c:Context,id:Int,detail:Details):Boolean{
         val p=prefs(c)
         val key=detail.room
@@ -81,7 +94,14 @@ internal object RoomSound {
         val channel=channel(c,if(mention)"mention" else "message")
         if(Build.VERSION.SDK_INT>=26&&mgr.getNotificationChannel(channel)?.importance==0)return true
         val launch=c.packageManager.getLaunchIntentForPackage(c.packageName)?:return false
-        val pending=PendingIntent.getActivity(c,0,launch,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val nonce=java.util.UUID.randomUUID().toString()
+        val editor=p.edit()
+        p.all.entries.filter{it.key.startsWith("room_tap_")}.sortedBy{it.value.toString().substringAfterLast(':')}.dropLast(31)
+            .forEach{editor.remove(it.key)}
+        editor.putString("room_tap_"+nonce,"$key:${detail.message}:$now").apply()
+        launch.putExtra("sijilRoom",nonce)
+        launch.addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val pending=PendingIntent.getActivity(c,id,launch,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val b=if(Build.VERSION.SDK_INT>=26)Notification.Builder(c,channel) else Notification.Builder(c)
         val private= !p.getBoolean("preview_$key",false)||CallAlerts.isPrivate(c)
         val title=if(private)"رسالة في سِجلّ" else detail.title

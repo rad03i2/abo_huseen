@@ -63,7 +63,7 @@ internal object SijilRuntime {
         val editor=prefs(c).edit().putString("session",stored)
         if (old != name) {
             editor.remove("ring_meeting").remove("ring_session").remove("answered").remove("binding").remove("registered").remove("registered_v8").remove("delivered").remove("observed")
-            prefs(c).all.keys.filter { it.startsWith("inbox_seen_") }.forEach { editor.remove(it) }
+            prefs(c).all.keys.filter { it.startsWith("inbox_seen_")||it.startsWith("room_tap_") }.forEach { editor.remove(it) }
             runCatching { c.getSystemService(NotificationManager::class.java)?.cancelAll() }
         }
         check(editor.commit())

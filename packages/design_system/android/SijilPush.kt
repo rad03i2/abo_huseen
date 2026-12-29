@@ -158,7 +158,7 @@ internal object SijilPush {
             val seq = (row["seq"] as? Number)?.toLong()?.takeIf { it > 0 } ?: return@mapNotNull null
             val title = row["title"] as? String ?: return@mapNotNull null
             val body = row["body"] as? String ?: return@mapNotNull null
-            InboxNotice(seq, row["read"] != false, Details(title, body, if(row["kind"]=="chat")"$project:${row["staff"]==true}" else ""))
+            InboxNotice(seq, row["read"] != false, Details(title, body, if(row["kind"]=="chat")"$project:${row["staff"]==true}" else "",(row["chatSeq"] as? Number)?.toLong()?:0L))
         }
         synchronized(SijilRuntime) {
             val p = prefs(c)
@@ -220,7 +220,7 @@ internal object SijilPush {
                 p.edit().putString("delivered", keys).apply()
             }
             private var incoming:JSONObject?=null
-            override fun show(id: Int, details: Details?) = incoming?.let { CallAlerts.show(c,it) } ?: if(details!=null&&details.room.isNotEmpty())RoomSound.chat(c,id,details) else SijilRuntime.notify(
+            override fun show(id: Int, details: Details?) = if(previewFirst&&details==null)false else incoming?.let { CallAlerts.show(c,it) } ?: if(details!=null&&details.room.isNotEmpty())RoomSound.chat(c,id,details) else SijilRuntime.notify(
                 c, details?.title ?: "إشعار جديد من سِجلّ",
                 details?.body ?: "افتح التطبيق للاطلاع على التفاصيل", id
             )
@@ -234,7 +234,7 @@ internal object SijilPush {
                 if (response.isNull("notice")) return null
                 val notice = response.getJSONObject("notice")
                 if(!notice.isNull("meeting") && notice.optString("kind") in setOf("call","callEnd"))incoming=notice.put("seq",seq)
-                return Details(notice.getString("title"), notice.getString("body"),if(notice.optString("kind")=="chat")notice.optString("project")+":"+notice.optBoolean("staff") else "")
+                return Details(notice.getString("title"), notice.getString("body"),if(notice.optString("kind")=="chat")notice.optString("project")+":"+notice.optBoolean("staff") else "",notice.optLong("chatSeq"))
             }
             override fun isActive(id: Int) = manager.activeNotifications.any { it.id == id && it.tag == null }
             override fun replace(id: Int, details: Details) {

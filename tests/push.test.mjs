@@ -177,6 +177,10 @@ test("two-way chat previews, transactional delivery, account isolation, rotation
       assert(!JSON.stringify(push).includes("موعد العمل"));
       const args = { binding: device, seq: Number(push.data.seq) };
       const preview = await deviceAction(sql, to, session, "pushNotice", args);
+      const detailed=await deviceAction(sql,to,session,"pushNotice",{...args,roomContext:true});
+      assert.equal(detailed.notice.kind,"chat");
+      assert.ok(detailed.notice.chatSeq>0);
+      assert.equal(detailed.notice.staff,false);
       assert.deepEqual(preview.notice, {
         title: sender + " • رسالة جديدة",
         body: message,
