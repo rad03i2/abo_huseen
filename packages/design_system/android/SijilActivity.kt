@@ -218,7 +218,7 @@ open class SijilActivity : FlutterActivity() {
     }
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
-        if(requestCode in 835..837)conversation.granted(requestCode,grantResults.firstOrNull()==android.content.pm.PackageManager.PERMISSION_GRANTED)
+        if(requestCode in 835..838)conversation.granted(requestCode,grantResults.firstOrNull()==android.content.pm.PackageManager.PERMISSION_GRANTED)
         if(requestCode==822)queuePush()
         if(requestCode==829 && picking!=null){
             if(grantResults.firstOrNull()==android.content.pm.PackageManager.PERMISSION_GRANTED)openCamera()
@@ -231,7 +231,7 @@ open class SijilActivity : FlutterActivity() {
         mutePlatformClick()
         if(!hasFocus)effects?.stopTouch()
     }
-    override fun onStop(){ callAudio.close();gate.cancel();conversation.close(); super.onStop() }
+    override fun onStop(){ CallAlerts.busy=false;callAudio.close();gate.cancel();conversation.close(); super.onStop() }
     override fun onDestroy(){
         network?.let { runCatching { getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(it) } }
         network=null
@@ -376,6 +376,18 @@ open class SijilActivity : FlutterActivity() {
     }
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        engine.platformViewsController.registry.registerViewFactory("sijil/meeting",
+            object:io.flutter.plugin.platform.PlatformViewFactory(io.flutter.plugin.common.StandardMessageCodec.INSTANCE) {
+                override fun create(context:Context,viewId:Int,args:Any?):io.flutter.plugin.platform.PlatformView {
+                    val endpoint=args as String
+                    val surface=org.webrtc.SurfaceViewRenderer(context)
+                    callAudio.attach(endpoint,surface)
+                    return object:io.flutter.plugin.platform.PlatformView {
+                        override fun getView():android.view.View=surface
+                        override fun dispose(){callAudio.detach(endpoint,surface)}
+                    }
+                }
+            })
         runCatching { watchNetwork(engine) }
         run {
             receiveLink(intent)
@@ -405,17 +417,26 @@ open class SijilActivity : FlutterActivity() {
               "cancelAuth"->{gate.cancel();result.success(null)}
               "contacts"->conversation.request(835,result)
               "chatPhoto"->pick(true,result,true)
+              "viewingRoom"->{CallAlerts.room=call.arguments as String;result.success(null)}
+              "takeAnswer"->result.success(CallAlerts.take(app,call.arguments as String))
               "callPermission"->conversation.request(837,result)
               "callStart"->{
                   check(SijilRuntime.visible)
                   conversation.close()
-                  try { callAudio.start(call.arguments as Map<*,*>); result.success(null) }
+                  try { val data=call.arguments as Map<*,*>
+                      callAudio.start(data)
+                      CallAlerts.busy=true
+                      CallAlerts.dismiss(app,data["meeting"] as? String?:"")
+                      result.success(null) }
                   catch (_: LinkageError) { callAudio.close(); result.error("voice_engine","تعذر تحميل محرك الصوت",null) }
                   catch (_: AssertionError) { callAudio.close(); result.error("voice_engine","تعذر تشغيل محرك الصوت",null) }
               }
+              "videoPermission"->conversation.request(838,result)
+              "camera"->{callAudio.camera(call.arguments==true);result.success(null)}
+              "meters"->result.success(callAudio.meters())
               "callControl"->{callAudio.controls(call.argument<Boolean>("mute")!!,call.argument<Boolean>("speaker")!!);result.success(null)}
               "callSync"->result.success(callAudio.exchange(call.arguments as Map<*,*>))
-              "callEnd"->{callAudio.close();result.success(null)}
+              "callEnd"->{CallAlerts.busy=false;callAudio.close();result.success(null)}
               "recordVoice"->conversation.request(836,result)
               "finishVoice"->result.success(conversation.stopRecord(call.arguments==true))
               "waveform"->background(result,VoicePeaks.decoder){ VoicePeaks.read(app.cacheDir, call.arguments as ByteArray) }
@@ -450,7 +471,7 @@ open class SijilActivity : FlutterActivity() {
               "loadSession"->background(result){SijilRuntime.load(app)}
               "saveSession"->{val value=call.arguments as String;background(result){SijilRuntime.save(app,value);null}}
               "clearSession"->background(result){SijilRuntime.clear(app);null}
-              "sound"->{if(call.arguments=="reaction")ReactionPop.play() else effects?.play(call.arguments as String);result.success(null)}
+              "sound"->{if(call.arguments=="sent"||call.arguments=="reaction")ReactionPop.play(call.arguments=="sent") else effects?.play(call.arguments as String);result.success(null)}
               "observeInbox" -> {
                 val inbox = call.arguments as Map<*, *>
                 background(result) { SijilPush.observeInbox(app, inbox); null }

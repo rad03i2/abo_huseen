@@ -10,6 +10,7 @@ const dot =
 class ChatFixture implements Transport {
   final calls = <RowData>[];
   bool manager = false, active = false, grant = false;
+  bool demoMeeting = false;
   int last = 7;
   int total = 2;
   RowData person(int i) => {
@@ -23,6 +24,23 @@ class ChatFixture implements Transport {
   @override
   Future<RowData> send(RowData q) async {
     calls.add(q);
+    if (q['action'] == 'chatCall')
+      return {
+        'meeting': 'live',
+        'endpoint': 'device',
+        'site': 'مجمع',
+        'manager': true,
+        'self': {
+          'endpoint': 'device',
+          'name': 'سالم',
+          'host': true,
+          'manager': true,
+        },
+        'peers': [
+          {'endpoint': 'second', 'name': 'محمد', 'muted': false},
+        ],
+        'incoming': <RowData>[],
+      };
     if (q['action'] == 'chatGrant') {
       grant = q['args']['enabled'];
       return {'ok': true};
@@ -34,6 +52,10 @@ class ChatFixture implements Transport {
       'project': 'p',
       'canStart': manager || grant,
       'callActive': active,
+      if (demoMeeting) ...{
+        'meeting': 'live',
+        'typing': ['محمد'],
+      },
       'memberCount': 12,
       'photos': {'p0': dot},
       'readers': [for (var i = 0; i < 10; i++) person(i)],
@@ -42,6 +64,22 @@ class ChatFixture implements Transport {
       'chatUnread': 1,
       'notices': <RowData>[],
       'messages': <RowData>[
+        if (demoMeeting)
+          {
+            'seq': 10,
+            'message': 'سالم بدأ مكالمة',
+            'meeting': 'live',
+            'manager': true,
+            'name': 'سالم',
+          },
+        if (demoMeeting)
+          {
+            'seq': 9,
+            'message': 'سالم بدأ مكالمة',
+            'meeting': 'old',
+            'manager': true,
+            'name': 'سالم',
+          },
         for (var i = 0; i < total; i++)
           {
             'seq': 7 - i,
@@ -90,6 +128,10 @@ void main() {
     messenger.setMockMethodCallHandler(runtime, (call) async {
       calls.add(call);
       switch (call.method) {
+        case 'callSync':
+          return {'packets': [], 'connected': 1};
+        case 'meters':
+          return <String, double>{'device': .05};
         case 'waveform':
           return {
             'duration': 800,
@@ -171,6 +213,42 @@ void main() {
     );
     expect(api.calls.where((c) => c['action'] == 'chatMedia'), hasLength(2));
     expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('A live invitation joins that meeting with the camera off', (
+    t,
+  ) async {
+    final api = ChatFixture()
+      ..manager = true
+      ..active = true
+      ..demoMeeting = true;
+    final calls = <MethodCall>[];
+    await open(t, api, calls);
+    expect(find.textContaining('محمد يكتب'), findsOneWidget);
+    expect(find.text('انضمام'), findsOneWidget);
+    expect(find.text('انتهت المكالمة'), findsOneWidget);
+    await t.tap(find.text('انضمام'));
+    await t.pumpAndSettle();
+    expect(
+      api.calls.firstWhere((q) => q['action'] == 'chatCall')['args']['meeting'],
+      'live',
+    );
+    expect(find.textContaining('سالم • أنت'), findsOneWidget);
+    expect(find.text('محمد'), findsOneWidget);
+    expect(
+      calls.any((c) => c.method == 'camera' || c.method == 'videoPermission'),
+      false,
+    );
+    expect(find.byTooltip('تشغيل الكاميرا'), findsOneWidget);
+    expect(find.byTooltip('كتم المشارك'), findsOneWidget);
+    await t.tap(find.byTooltip('إنهاء للجميع'));
+    await t.pumpAndSettle();
+    expect(
+      api.calls.any(
+        (q) => q['action'] == 'chatCall' && q['args']['mode'] == 'leave',
+      ),
+      true,
+    );
     await t.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('Manager controls a worker call grant', (t) async {

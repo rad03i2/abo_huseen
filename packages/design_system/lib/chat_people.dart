@@ -18,7 +18,12 @@ extension _ChatPeople on _CommunicationState {
         .toList();
   }
 
-  void peopleSheet(String title, List<RowData> people, {bool grants = false}) {
+  void peopleSheet(
+    String title,
+    List<RowData> people, {
+    bool grants = false,
+    bool manage = false,
+  }) {
     final updating = <String>{};
     showModalBottomSheet<void>(
       context: context,
@@ -42,12 +47,65 @@ extension _ChatPeople on _CommunicationState {
                     return ListTile(
                       leading: face(m, 43),
                       title: Text(m['name'], style: font(16, FontWeight.w600)),
-                      subtitle: sub(
-                        m['supervisor'] == true
-                            ? 'مشرف'
-                            : m['manager'] == true
-                            ? 'المدير'
-                            : 'عامل',
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          sub(
+                            m['supervisor'] == true
+                                ? 'مشرف'
+                                : m['manager'] == true
+                                ? 'المدير'
+                                : 'عامل',
+                          ),
+                          if (manage &&
+                              s.manager &&
+                              s.data['supervisor'] != true &&
+                              m['mine'] != true &&
+                              key is String)
+                            TextButton.icon(
+                              style: TextButton.styleFrom(
+                                padding: EdgeInsets.zero,
+                              ),
+                              icon: Icon(
+                                m['quiet'] == true
+                                    ? Icons.chat_outlined
+                                    : Icons.speaker_notes_off_outlined,
+                                size: 16,
+                              ),
+                              label: Text(
+                                m['quiet'] == true
+                                    ? 'السماح بالكتابة'
+                                    : 'كتم الكتابة',
+                                style: font(13),
+                              ),
+                              onPressed: updating.contains(key)
+                                  ? null
+                                  : () async {
+                                      refresh(() => updating.add(key));
+                                      final enabled = m['quiet'] != true;
+                                      try {
+                                        await extra('Mute', {
+                                          'member': key,
+                                          'enabled': enabled,
+                                        });
+                                        m['quiet'] = enabled;
+                                        if (mounted && valid) await load();
+                                      } catch (e) {
+                                        if (c.mounted)
+                                          message(
+                                            c,
+                                            e is String
+                                                ? e
+                                                : 'تعذّر تعديل الكتم',
+                                          );
+                                      } finally {
+                                        if (c.mounted)
+                                          refresh(() => updating.remove(key));
+                                      }
+                                    },
+                            ),
+                        ],
                       ),
                       trailing: grants && m['manager'] == false && key is String
                           ? Semantics(

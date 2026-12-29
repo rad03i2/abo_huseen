@@ -16,16 +16,21 @@ export async function deviceAction(sql, user, sessionId, action, args) {
       cleanId(args.binding) && Number.isSafeInteger(args.seq) && args.seq > 0,
     );
     const [notice] = await sql`
-      select i.title,i.body from sijil.inbox i
+      select i.title,i.body,i.kind,i.meeting,i.project,i.staff,
+        greatest(0,ceil(extract(epoch from i.created+interval '40 seconds'-now())))::int as remaining
+      from sijil.inbox i
       join sijil.push_devices d on i.recipient=d.recipient
       join sijil.memberships m on m.uid=i.recipient and m.org=i.org
       where d.binding=${args.binding} and d.session_id=${sessionId} and i.recipient=${user.uid}
         and i.org=${user.org} and i.seq=${args.seq} and i.read_at is null
+        and (i.kind<>'call' or (i.created>now()-interval '40 seconds' and exists (
+          select from sijil.voice_members v where v.meeting=i.meeting and v.host and v.updated>now()-interval '35 seconds')))
         and (not (m.security_state ? 'supervisor') or (m.security_state->'sites') ? i.project::text)
        and (m.worker is null or exists (
           select from sijil.assignments a join sijil.workers w on w.org=a.org and w.id=a.worker
           where a.org=i.org and a.project=i.project and a.worker=m.worker
           and coalesce(w.body->>'archived','false')<>'true'))`;
+    if(notice && !notice.meeting)return {notice:{title:notice.title,body:notice.body}};
     return { notice: notice || null };
   }
   const token = args.token;
@@ -60,7 +65,9 @@ export function envelope(row) {
     },
     data: { binding: row.binding, seq: String(row.notice) },
   };
-  if (row.kind !== "chat") {
+  if (row.kind === "call" || row.kind === "callEnd") {
+    message.android.ttl="40s";
+  } else if (row.kind !== "chat") {
     message.notification = {
       title: "إشعار جديد من سِجلّ",
       body: "افتح التطبيق للاطلاع على التفاصيل",

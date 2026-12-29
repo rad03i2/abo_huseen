@@ -41,7 +41,7 @@ public final class Probe extends Activity {
             Map r=(Map)engine.getMethod("exchange",Map.class).invoke(voice,args);
             for(Object packet:(List)r.get("packets")) {
                 Map p=(Map)packet;
-                if("offer".equals(p.get("type")) && p.get("value").toString().contains("m=audio")) {
+                if("offer".equals(p.get("type")) && p.get("value").toString().contains("m=audio") && p.get("value").toString().contains("m=video")) {
                     engine.getMethod("close").invoke(voice);
                     if(++pass<2) handler.postDelayed(()->start(),300);
                     else new Thread(()->waveform()).start();

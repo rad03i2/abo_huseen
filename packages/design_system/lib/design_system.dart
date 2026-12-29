@@ -420,6 +420,7 @@ class Sijil extends StatefulWidget {
 }
 
 class _App extends State<Sijil> with WidgetsBindingObserver {
+  var navigation = GlobalKey<NavigatorState>();
   static const network = MethodChannel('iq.sijil/network');
   Session get s => widget.s;
   @override
@@ -438,6 +439,7 @@ class _App extends State<Sijil> with WidgetsBindingObserver {
   void _clearShared() {
     if (!s.active && _clearedGeneration != s.generation) {
       _clearedGeneration = s.generation;
+      navigation = GlobalKey<NavigatorState>();
       PaintingBinding.instance.imageCache.clear();
       unawaited(native.invokeMethod<void>('clear').catchError((_) {}));
     }
@@ -463,6 +465,7 @@ class _App extends State<Sijil> with WidgetsBindingObserver {
     listenable: s,
     builder: (c, _) => MaterialApp(
       key: ValueKey(s.generation),
+      navigatorKey: navigation,
       title: s.manager ? 'المدير' : 'العامل',
       locale: const Locale('ar'),
       supportedLocales: const [Locale('ar')],
@@ -471,6 +474,7 @@ class _App extends State<Sijil> with WidgetsBindingObserver {
       theme: theme(),
       builder: (c, w) => _Gate(
         key: ValueKey(s.auth['username']),
+        navigation: navigation,
         s: s,
         child: Stack(
           children: [

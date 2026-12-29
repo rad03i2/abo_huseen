@@ -21,7 +21,7 @@ internal class ConversationTools(private val activity: Activity) {
         if (permission != null) return reply.error("busy", null, null)
         if (code == 835 && activity.packageName != "iq.sijil.manager")
             return reply.error("role", null, null)
-        val name = if (code == 835) android.Manifest.permission.READ_CONTACTS else android.Manifest.permission.RECORD_AUDIO
+        val name = if (code == 838) android.Manifest.permission.CAMERA else if (code == 835) android.Manifest.permission.READ_CONTACTS else android.Manifest.permission.RECORD_AUDIO
         permission = reply
         if (activity.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED) granted(code, true)
         else try { activity.requestPermissions(arrayOf(name), code) }
@@ -31,7 +31,7 @@ internal class ConversationTools(private val activity: Activity) {
         val reply = permission ?: return
         permission = null
         if (!ok) return reply.error("permission", null, null)
-        if (code == 837) return reply.success(true)
+        if (code == 837 || code == 838) return reply.success(true)
         if (code == 835) {
             Thread {
                 val rows = runCatching {

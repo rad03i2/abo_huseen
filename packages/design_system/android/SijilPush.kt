@@ -154,6 +154,7 @@ internal object SijilPush {
         val rows = data["notices"] as? List<*> ?: return
         val items = rows.mapNotNull { raw ->
             val row = raw as? Map<*, *> ?: return@mapNotNull null
+            if(row["kind"]=="call"||row["kind"]=="callEnd")return@mapNotNull null
             val seq = (row["seq"] as? Number)?.toLong()?.takeIf { it > 0 } ?: return@mapNotNull null
             val title = row["title"] as? String ?: return@mapNotNull null
             val body = row["body"] as? String ?: return@mapNotNull null
@@ -192,7 +193,8 @@ internal object SijilPush {
             override fun remember(keys: String) {
                 p.edit().putString("delivered", keys).apply()
             }
-            override fun show(id: Int, details: Details?) = SijilRuntime.notify(
+            private var incoming:JSONObject?=null
+            override fun show(id: Int, details: Details?) = incoming?.let { CallAlerts.show(c,it) } ?: SijilRuntime.notify(
                 c, details?.title ?: "إشعار جديد من سِجلّ",
                 details?.body ?: "افتح التطبيق للاطلاع على التفاصيل", id
             )
@@ -205,6 +207,7 @@ internal object SijilPush {
                 check(!response.has("error") && response.has("notice"))
                 if (response.isNull("notice")) return null
                 val notice = response.getJSONObject("notice")
+                if(!notice.isNull("meeting") && notice.optString("kind") in setOf("call","callEnd"))incoming=notice
                 return Details(notice.getString("title"), notice.getString("body"))
             }
             override fun isActive(id: Int) = manager.activeNotifications.any { it.id == id && it.tag == null }

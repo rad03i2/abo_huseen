@@ -16,7 +16,7 @@ test("private project chat, idempotent sending, unread counts and personal payme
  };
  try{
    await db.exec("create role anon;create role authenticated;create schema auth;create table auth.users(id uuid primary key);create function auth.uid() returns uuid language sql as $$select null::uuid$$;create function auth.jwt() returns jsonb language sql as $$select '{}'::jsonb$$;");
-   for(const file of ["20261201000000_sijil.sql","20261201000001_changes.sql","20261220000003_communication.sql","20261228000001_chat_access.sql","20261229000001_call_grants.sql"])await db.exec(await readFile("supabase/migrations/"+file,"utf8"));
+   for(const file of ["20261201000000_sijil.sql","20261201000001_changes.sql","20261220000003_communication.sql","20261228000001_chat_access.sql","20261229000001_call_grants.sql","20261229000002_meetings.sql"])await db.exec(await readFile("supabase/migrations/"+file,"utf8"));
    const org=id(),p=id(),w1=id(),w2=id(),m=id(),u1=id(),u2=id(),other=id(),otherOrg=id();
    await sql`insert into sijil.organizations values(${org},'test'),(${otherOrg},'other')`;
    await sql`insert into sijil.projects values(${org},${p},${JSON.stringify({name:"مجمع",owner:"أبو حسين",currency:"د.ع"})}::text::jsonb)`;
@@ -103,6 +103,17 @@ test("private project chat, idempotent sending, unread counts and personal payme
    await assert.rejects(op(manager,"staffGrant",grant));
    await op(leadUser,"chatGrant",grant);
    assert.equal((await op(maher,"comm")).canStart,true);
+   await op(maher,'chatTyping',{active:true});
+   assert.deepEqual((await op(manager,'comm')).typing,['ماهر']);
+   assert.deepEqual((await op(leadUser,'staffComm')).typing,[]);
+   await assert.rejects(op(leadUser,'chatMute',grant));
+   await op(manager,'chatMute',grant);
+   assert.equal((await op(maher,'comm')).quiet,true);
+   assert.deepEqual((await op(manager,'comm')).typing,[]);
+   for (const action of ['chatSend','chatReact','chatTyping'])
+     await assert.rejects(op(maher,action,{message:'اختبار',key:id(),seq:msgId,reaction:'👍',active:true}),/للقراءة/);
+   await op(manager,'chatMute',{...grant,enabled:false});
+   assert.equal((await op(maher,'comm')).quiet,false);
    const started=await join(maher);
    assert.equal((await op(taha,"comm")).callActive,true);
    await op(maher,"chatCall",{mode:"leave",endpoint:started.endpoint});
@@ -125,7 +136,22 @@ test("private project chat, idempotent sending, unread counts and personal payme
    await op(manager,"chatGrant",{...grant,enabled:false});
    const host=await join(manager),guest=await join(maher),third=await join(taha);
    assert.equal(third.peers.length,2);
-   assert.ok(third.peers.every(x=>!x.name&&!x.account));
+   const current=await op(taha,'comm');
+   assert.equal(current.meeting,host.meeting);
+   assert.equal(current.messages.filter(m=>m.meeting===host.meeting).length,1);
+   assert.equal(current.messages.find(m=>m.meeting===host.meeting).name,'أبو حسين');
+   assert.equal((await op(taha,'chatCall',{mode:'join',meeting:started.meeting})).ended,true);
+   assert.equal(host.self.host,true);
+   assert.equal(guest.manager,false);
+   const silence={endpoint:guest.endpoint,enabled:true};
+   await assert.rejects(op(taha,'chatCall',{mode:'sync',endpoint:third.endpoint,silence}));
+   await op(manager,'chatCall',{mode:'sync',endpoint:host.endpoint,silence});
+   const blocked=await op(maher,'chatCall',{mode:'sync',endpoint:guest.endpoint,muted:false,video:true});
+   assert.equal(blocked.self.muted,true);
+   assert.equal(blocked.self.video,true);
+   assert.equal(blocked.self.silenced,true);
+   await op(manager,'chatCall',{mode:'sync',endpoint:host.endpoint,silence:{...silence,enabled:false}});
+   assert.ok(third.peers.every(x=>x.name&&!x.account));
    const sync=(user,endpoint,packets=[],through=0)=>op(user,'chatCall',{mode:'sync',endpoint,packets,through});
    await assert.rejects(sync(taha,guest.endpoint));
    const packet={type:'offer',value:'test',key:id(),to:guest.endpoint};
@@ -139,6 +165,13 @@ test("private project chat, idempotent sending, unread counts and personal payme
    await op(maher,'chatCall',{mode:'leave',endpoint:guest.endpoint});
    assert.equal((await sync(manager,host.endpoint)).peers.length,1);
    await assert.rejects(sync(maher,guest.endpoint));
+   await op(manager,'chatCall',{mode:'leave',endpoint:host.endpoint});
+   await assert.rejects(sync(taha,third.endpoint));
+   assert.equal((await op(taha,'comm')).callActive,false);
+   assert.equal((await op(manager,'chatCall',{mode:'join',meeting:host.meeting})).ended,true);
+   const next=await join(manager);
+   await op(manager,'chatCall',{mode:'leave',endpoint:host.endpoint});
+   assert.equal((await op(taha,'comm')).meeting,next.meeting);
    await db.exec("set role authenticated");await assert.rejects(db.query("select * from sijil.inbox"),/permission denied/);
  }finally{await db.close();}
 });

@@ -8,7 +8,7 @@ import android.view.WindowManager
 import org.webrtc.*
 import java.util.UUID
 
-// One audio-only connection per peer. Flutter relays signaling, never microphone samples.
+// One connection per peer. Flutter relays signaling, never microphone samples.
 internal class GroupAudio(private val activity: Activity) {
     companion object {
         private var shared: PeerConnectionFactory? = null
@@ -16,8 +16,72 @@ internal class GroupAudio(private val activity: Activity) {
             shared?.let { return it }
             PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(a.applicationContext)
                 .setEnableInternalTracer(false).createInitializationOptions())
-            return PeerConnectionFactory.builder().createPeerConnectionFactory().also { shared = it }
+            return PeerConnectionFactory.builder()
+                .setVideoEncoderFactory(SoftwareVideoEncoderFactory())
+                .setVideoDecoderFactory(SoftwareVideoDecoderFactory())
+                .createPeerConnectionFactory().also { shared = it }
         }
+    }
+    private var camera: CameraVideoCapturer? = null
+    private var frames: SurfaceTextureHelper? = null
+    private var videoSource: VideoSource? = null
+    private var localVideo: VideoTrack? = null
+    private val renderers = mutableMapOf<String, SurfaceViewRenderer>()
+    private val videos = mutableMapOf<String,VideoTrack>()
+    private var egl: EglBase? = null
+    private val levels = mutableMapOf<String,Double>()
+    private fun context() = (egl ?: EglBase.create().also { egl=it }).eglBaseContext
+
+    fun attach(id:String, renderer: SurfaceViewRenderer){
+        renderer.init(context(),null)
+        renderer.setMirror(id==self)
+        renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+        renderers.put(id,renderer)?.let { videos[id]?.removeSink(it) }
+        videos[id]?.addSink(renderer)
+    }
+    fun detach(id:String, renderer:SurfaceViewRenderer){
+        if(renderers[id]===renderer){
+            renderers.remove(id)
+            videos[id]?.removeSink(renderer)
+        }
+        renderer.release()
+        if(renderers.isEmpty()&&self.isEmpty()){egl?.release();egl=null}
+    }
+    private fun video(id:String, track:VideoTrack?){
+        val old=videos.remove(id)
+        renderers[id]?.let { old?.removeSink(it) }
+        if(track!=null){
+            videos[id]=track
+            renderers[id]?.let { track.addSink(it) }
+        }
+    }
+    fun camera(on:Boolean) {
+        if(!on) {
+            localVideo?.setEnabled(false)
+            val capture=camera
+            camera=null
+            runCatching { capture?.stopCapture() }
+            runCatching { capture?.dispose() }
+            frames?.dispose()
+            frames=null
+            return
+        }
+        check(self.isNotEmpty() && SijilRuntime.visible)
+        if(camera!=null)return
+        val cameras:CameraEnumerator=if(Camera2Enumerator.isSupported(activity)) Camera2Enumerator(activity) else Camera1Enumerator(true)
+        val name=cameras.deviceNames.firstOrNull{cameras.isFrontFacing(it)} ?: cameras.deviceNames.first()
+        val capture=checkNotNull(cameras.createCapturer(name,null))
+        camera=capture
+        try {
+            frames=checkNotNull(SurfaceTextureHelper.create("MeetingCamera",context()))
+            capture.initialize(frames,activity.applicationContext,videoSource!!.capturerObserver)
+            capture.startCapture(480,360,15)
+            localVideo!!.setEnabled(true)
+        } catch(e:Throwable){camera(false);throw e}
+    }
+    fun meters():Map<String,Double>{
+        peers.values.forEach { it.sample() }
+        return levels.toMap()
     }
     private val handler = Handler(Looper.getMainLooper())
     private val peers = mutableMapOf<String, Remote>()
@@ -53,6 +117,9 @@ internal class GroupAudio(private val activity: Activity) {
             activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             source = factory.createAudioSource(MediaConstraints())
             track = factory.createAudioTrack("sijil-audio", source!!)
+            videoSource = factory.createVideoSource(false)
+            localVideo = factory.createVideoTrack("sijil-camera",videoSource!!).also { it.setEnabled(false) }
+            video(self,localVideo)
         } catch(e: Throwable) { close(); throw e }
     }
     @Suppress("DEPRECATION")
@@ -71,6 +138,11 @@ internal class GroupAudio(private val activity: Activity) {
             peers[id] = remote
             remote.start()
         }
+        for (peer in args["peers"] as List<*>) {
+            val row=peer as Map<*,*>
+            peers[row["endpoint"]]?.let { it.allowSound(row["silenced"]!=true) }
+        }
+        if((args["self"] as? Map<*,*>)?.get("silenced")==true)track?.setEnabled(false)
         for (input in args["incoming"] as List<*>) {
             val msg = input as Map<*,*>
             val data = msg["packet"] as Map<*,*>
@@ -83,11 +155,19 @@ internal class GroupAudio(private val activity: Activity) {
     @Suppress("DEPRECATION")
     fun close() {
         if (self.isEmpty()) return
+        camera(false)
+        video(self,null)
+        levels.clear()
         self = ""
         val old = peers.values.toList()
         peers.clear()
         old.forEach { runCatching { it.dispose() } }
         outgoing.clear()
+        localVideo?.dispose()
+        localVideo=null
+        videoSource?.dispose()
+        videoSource=null
+        if(renderers.isEmpty()){egl?.release();egl=null}
         runCatching { track?.dispose() }
         track = null
         runCatching { source?.dispose() }
@@ -110,9 +190,40 @@ internal class GroupAudio(private val activity: Activity) {
             config.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             pc = checkNotNull(engine(activity).createPeerConnection(config, this))
             pc.addTrack(track!!, listOf("speech"))
+            pc.addTrack(localVideo!!, listOf("speech"))
             if(self < id) pc.createOffer(callback(::local),MediaConstraints())
         }
-        fun dispose() { if(::pc.isInitialized)pc.dispose() }
+        var audioIn:AudioTrack?=null
+        var permitted=true
+        fun allowSound(enabled:Boolean){
+            permitted=enabled
+            audioIn?.setEnabled(enabled)
+        }
+        override fun onAddTrack(receiver:RtpReceiver, streams:Array<out MediaStream>){
+            val t=receiver.track()
+            dispatch {
+                if(t is VideoTrack)video(id,t)
+                if(t is AudioTrack){audioIn=t;allowSound(permitted)}
+            }
+        }
+        fun sample(){
+            if (!connected) {levels.remove(id);return}
+            pc.getStats { report ->
+                var mine=0.0
+                var theirs=0.0
+                for(stat in report.statsMap.values){
+                    val v=(stat.members["audioLevel"] as? Number)?.toDouble() ?: continue
+                    if(stat.type=="media-source")mine=v
+                    if(stat.type=="inbound-rtp")theirs=v
+                }
+                dispatch {levels[self]=mine;levels[id]=if(permitted)theirs else 0.0}
+            }
+        }
+        fun dispose() {
+            video(id,null)
+            levels.remove(id)
+            if(::pc.isInitialized)pc.dispose()
+        }
         fun callback(created:(SessionDescription)->Unit={},set:()->Unit={}) = object : SdpObserver {
             override fun onCreateSuccess(desc: SessionDescription) = dispatch { created(desc) }
             override fun onSetSuccess() = dispatch(set)
@@ -127,7 +238,7 @@ internal class GroupAudio(private val activity: Activity) {
         }
         fun receive(type:String,value:String) {
             if(type=="ice"){
-                val ice=IceCandidate("0",0,value)
+                val ice=value.split("|",limit=3).let { if(it.size==3)IceCandidate(it[0],it[1].toInt(),it[2]) else IceCandidate("0",0,value) }
                 if(ready)pc.addIceCandidate(ice) else if(pending.size<128)pending.add(ice)
                 return
             }
@@ -140,7 +251,7 @@ internal class GroupAudio(private val activity: Activity) {
                 if(type=="offer")pc.createAnswer(callback(::local),MediaConstraints())
             }),desc)
         }
-        override fun onIceCandidate(c:IceCandidate) = dispatch {send("ice",c.sdp)}
+        override fun onIceCandidate(c:IceCandidate) = dispatch {send("ice",if(c.sdpMLineIndex==0)c.sdp else "${c.sdpMid}|${c.sdpMLineIndex}|${c.sdp}")}
         override fun onIceConnectionChange(s:PeerConnection.IceConnectionState) = dispatch {
             connected = s==PeerConnection.IceConnectionState.CONNECTED || s==PeerConnection.IceConnectionState.COMPLETED
             if(s==PeerConnection.IceConnectionState.FAILED)failed=true

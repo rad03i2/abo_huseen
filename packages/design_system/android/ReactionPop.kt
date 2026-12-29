@@ -16,7 +16,7 @@ internal object ReactionPop {
         (14000 * envelope * sin(2 * PI * (370 * t + 2900 * t * t))).toInt().toShort()
     }
     private val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
-    fun play() {
+    fun play(sent: Boolean = false) {
         executor.execute {
             if (!SijilRuntime.visible) return@execute
             runCatching {
@@ -27,6 +27,7 @@ internal object ReactionPop {
                         .setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
                     .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(pcm.size * 2).build()
                 try {
+                    if(sent) t.playbackRate = 30000
                     if (t.write(pcm, 0, pcm.size) == pcm.size && SijilRuntime.visible) {
                         t.play()
                         Thread.sleep(170)

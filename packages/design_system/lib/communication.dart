@@ -146,9 +146,12 @@ class _CommunicationState extends State<_Communication>
     sessionId = s.generation;
     s.addListener(changed);
     WidgetsBinding.instance.addObserver(this);
-    if (chat) scrollController.addListener(scheduleMark);
+    if (chat) {
+      scrollController.addListener(scheduleMark);
+      visibleRoom(true);
+    }
     if (chat)
-      poll = Timer.periodic(const Duration(seconds: 6), (_) async {
+      poll = Timer.periodic(const Duration(milliseconds: 2400), (_) async {
         if (!mounted ||
             !valid ||
             ModalRoute.of(context)?.isCurrent != true ||
@@ -174,6 +177,10 @@ class _CommunicationState extends State<_Communication>
 
   @override
   void dispose() {
+    if (chat) {
+      visibleRoom(false);
+      typing(false);
+    }
     s.removeListener(changed);
     WidgetsBinding.instance.removeObserver(this);
     poll?.cancel();
@@ -197,7 +204,11 @@ class _CommunicationState extends State<_Communication>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) scheduleMark();
+    if (state == AppLifecycleState.resumed) {
+      scheduleMark();
+      if (chat && ModalRoute.of(context)?.isCurrent == true) visibleRoom(true);
+    }
+    if (chat && state == AppLifecycleState.paused) typing(false);
     if (state == AppLifecycleState.paused && mounted) {
       player?.cancel();
       playbackEpoch++;
@@ -324,7 +335,31 @@ class _CommunicationState extends State<_Communication>
     'project': widget.project,
     'args': args,
   });
+  void visibleRoom(bool on) {
+    unawaited(
+      runtime
+          .invokeMethod<void>(
+            'viewingRoom',
+            on ? '${widget.project}:${widget.staff}' : '',
+          )
+          .catchError((_) {}),
+    );
+  }
+
+  DateTime? lastKey;
+  void typing(bool on) {
+    if (!valid || room['quiet'] == true) return;
+    final now = DateTime.now();
+    if (on && lastKey != null && now.difference(lastKey!).inSeconds < 3) return;
+    if (!on && lastKey == null) return;
+    lastKey = on ? now : null;
+    unawaited(
+      extra('Typing', {'active': on}).then<void>((_) {}).catchError((_) {}),
+    );
+  }
+
   void query(String value) {
+    typing(value.trim().isNotEmpty);
     searchTimer?.cancel();
     setState(() => suggestions = []);
     final token = RegExp(
@@ -355,6 +390,7 @@ class _CommunicationState extends State<_Communication>
   }
 
   Future<void> send() async {
+    if (room['quiet'] == true) return;
     final msg = text.text.trim();
     if (busy ||
         capturing ||
@@ -384,6 +420,11 @@ class _CommunicationState extends State<_Communication>
         args: {...payload, 'key': pendingKey},
       );
       if (!mounted || !valid) return;
+      if (res['queued'] != true)
+        unawaited(
+          runtime.invokeMethod<void>('sound', 'sent').catchError((_) {}),
+        );
+      lastKey = null;
       text.clear();
       setState(() {
         reply = null;
@@ -548,6 +589,7 @@ class _CommunicationState extends State<_Communication>
   }
 
   void chooseReply(RowData e) {
+    if (room["quiet"] == true) return;
     if (busy) return;
     setState(() => reply = e);
     focus.requestFocus();
@@ -583,6 +625,7 @@ class _CommunicationState extends State<_Communication>
   }
 
   void menu(RowData e) {
+    if (room["quiet"] == true) return;
     s.effect('reaction');
     showModalBottomSheet<void>(
       context: context,
@@ -643,6 +686,7 @@ class _CommunicationState extends State<_Communication>
         : 'الأعضاء',
     rows(room['members']),
     grants: !widget.staff,
+    manage: true,
   );
 
   Widget quote(RowData e) => Container(
@@ -695,8 +739,82 @@ class _CommunicationState extends State<_Communication>
     );
   }
 
+  bool joining = false;
+  Future<void> joinRoom(String? meeting) async {
+    if (!valid || busy || joining || capturing) return;
+    joining = true;
+    try {
+      if (meeting == null &&
+          !await confirm(
+            context,
+            'مكالمة صوتية جماعية',
+            'سيرن هاتف أعضاء المجموعة. تبدأ بالصوت فقط، وتستطيع تشغيل الكاميرا لاحقًا. قد تظهر عناوين الشبكة للمشاركين. أبقِ التطبيق مفتوحًا.',
+            ok: 'بدء المكالمة',
+          ))
+        return;
+      if (!mounted || !valid) return;
+      if (playing != null) await listen(playing!, Uint8List(0));
+      if (!mounted || !valid) return;
+      typing(false);
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) =>
+              _VoiceRoom(s, widget.project, widget.staff, meeting: meeting),
+        ),
+      );
+      if (mounted && valid) await load();
+    } finally {
+      joining = false;
+    }
+  }
+
+  Widget invitation(RowData e) {
+    final active = room['meeting'] == e['meeting'];
+    return Center(
+      child: Container(
+        key: ValueKey('meeting-${e['seq']}'),
+        margin: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        decoration: BoxDecoration(
+          color: active ? const Color(0xffdbf5ed) : Colors.white,
+          borderRadius: radius(18),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              active ? Icons.phone_in_talk_rounded : Icons.call_end_rounded,
+              color: active ? teal : muted,
+              size: 20,
+            ),
+            const SizedBox(width: 9),
+            Flexible(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(e['message'], style: font(14, FontWeight.w600)),
+                  sub(active ? 'مكالمة جارية' : 'انتهت المكالمة'),
+                ],
+              ),
+            ),
+            if (active) ...[
+              const SizedBox(width: 8),
+              FilledButton(
+                onPressed: () => joinRoom(e['meeting']),
+                child: const Text('انضمام'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget bubble(RowData raw) {
     final e = local[raw['seq']] ?? raw;
+    if (e['meeting'] != null) return invitation(e);
     final mine = e['mine'] == true, id = e['seq'] as int;
     final reactions = rows(e['reactions']);
     return Dismissible(
@@ -1038,7 +1156,11 @@ class _CommunicationState extends State<_Communication>
               style: font(17, FontWeight.w700),
             ),
             Text(
-              '${s.project['name'] ?? ''}${chat ? ' • ${room['memberCount'] ?? 0} أعضاء' : ''}',
+              chat &&
+                      room['typing'] is List &&
+                      (room['typing'] as List).isNotEmpty
+                  ? "${(room['typing'] as List).take(2).join('، ')} يكتب…"
+                  : '${s.project['name'] ?? ''}${chat ? ' • ${room['memberCount'] ?? 0} أعضاء' : ''}',
               style: font(12, FontWeight.w500, muted),
             ),
           ],
@@ -1067,28 +1189,7 @@ class _CommunicationState extends State<_Communication>
               ),
               onPressed: !valid || busy || capturing
                   ? null
-                  : () async {
-                      if (!await confirm(
-                            c,
-                            'مكالمة صوتية جماعية',
-                            'سينضم صوتك إلى هذه المجموعة عبر الإنترنت. قد تُشارك عناوين الشبكة بين المشاركين للاتصال المباشر. أبقِ التطبيق مفتوحًا خلال المكالمة.',
-                            ok: 'انضمام',
-                          ) ||
-                          !mounted ||
-                          !valid)
-                        return;
-                      if (!c.mounted) return;
-                      if (playing != null) await listen(playing!, Uint8List(0));
-                      if (!c.mounted || !valid) return;
-                      await Navigator.push(
-                        c,
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              _VoiceRoom(s, widget.project, widget.staff),
-                        ),
-                      );
-                      if (mounted && valid) await load();
-                    },
+                  : () => joinRoom(room['meeting']),
             ),
         ],
       ),
@@ -1172,7 +1273,13 @@ class _CommunicationState extends State<_Communication>
                             },
                           ),
                   ),
-                  if (chat) composer(),
+                  if (chat)
+                    room['quiet'] == true
+                        ? const Padding(
+                            padding: EdgeInsets.all(16),
+                            child: Text('كتم المدير مشاركتك • للقراءة فقط'),
+                          )
+                        : composer(),
                 ],
               ),
       ),

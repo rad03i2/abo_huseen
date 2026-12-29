@@ -8,7 +8,13 @@ Future<T?> _local<T>(String user, String method, [String? pin]) =>
     });
 
 class _Gate extends StatefulWidget {
-  const _Gate({super.key, required this.s, required this.child});
+  final GlobalKey<NavigatorState> navigation;
+  const _Gate({
+    super.key,
+    required this.navigation,
+    required this.s,
+    required this.child,
+  });
   final Session s;
   final Widget child;
   @override
@@ -67,6 +73,10 @@ class _GateState extends State<_Gate> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      needAnswer = true;
+      checkAnswer();
+    }
     if (state == AppLifecycleState.paused && enabled) {
       epoch++;
       FocusManager.instance.primaryFocus?.unfocus();
@@ -78,6 +88,57 @@ class _GateState extends State<_Gate> with WidgetsBindingObserver {
     } else if (state == AppLifecycleState.resumed && blocked && enabled) {
       unawaited(biometric());
     }
+  }
+
+  bool checkingAnswer = false;
+  bool needAnswer = true;
+  void checkAnswer() {
+    if (!needAnswer ||
+        checkingAnswer ||
+        checking ||
+        blocked ||
+        !s.active ||
+        s.restoring ||
+        s.locked ||
+        s.data.isEmpty)
+      return;
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed)
+      return;
+    checkingAnswer = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        if (!mounted || blocked || s.locked || !s.active) return;
+        final nav = widget.navigation.currentState;
+        if (nav == null) return;
+        needAnswer = false;
+        final answer = await runtime.invokeMapMethod<String, dynamic>(
+          'takeAnswer',
+          user,
+        );
+        if (answer == null ||
+            !mounted ||
+            blocked ||
+            !nav.mounted ||
+            s.locked ||
+            !s.active)
+          return;
+        await nav.push(
+          MaterialPageRoute(
+            builder: (_) => _VoiceRoom(
+              s,
+              answer['project'],
+              answer['staff'],
+              meeting: answer['meeting'],
+              incoming: true,
+            ),
+          ),
+        );
+      } catch (_) {
+      } finally {
+        checkingAnswer = false;
+      }
+    });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   void unlock() {
@@ -160,6 +221,7 @@ class _GateState extends State<_Gate> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext c) {
     if (!Platform.isAndroid || demo || user.isEmpty) return widget.child;
+    checkAnswer();
     final allowReset = !s.manager || s.data['supervisor'] == true;
     return Stack(
       children: [

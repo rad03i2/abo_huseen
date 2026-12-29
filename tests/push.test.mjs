@@ -112,7 +112,7 @@ test("two-way chat previews, transactional delivery, account isolation, rotation
       "20261220000003_communication",
       "20261223172927_fcm_outbox",
       "20261228000001_chat_access",
-      "20261229000001_call_grants",
+      "20261229000001_call_grants","20261229000002_meetings",
     ])
       await db.exec(
         await readFile("supabase/migrations/" + name + ".sql", "utf8"),
@@ -191,6 +191,24 @@ test("two-way chat previews, transactional delivery, account isolation, rotation
         null,
       );
     }
+    const meeting=await communicate(sql,bob,{action:'chatCall',project,args:{mode:'join'}});
+    const calls=[];
+    await dispatch(sql,async ({message})=>{calls.push(message);return 'sent';});
+    assert.equal(calls.length,1);
+    assert.deepEqual(Object.keys(calls[0].data).sort(),['binding','seq']);
+    assert.equal(calls[0].notification,undefined);
+    assert.equal(calls[0].android.ttl,'40s');
+    const arg={binding,seq:Number(calls[0].data.seq)};
+    const incoming=await deviceAction(sql,alice,sa,'pushNotice',arg);
+    assert.equal(incoming.notice.meeting,meeting.meeting);
+    assert.equal((await deviceAction(sql,bob,sb,'pushNotice',arg)).notice,null);
+    await communicate(sql,bob,{action:'chatCall',project,args:{mode:'leave',endpoint:meeting.endpoint}});
+    assert.equal((await deviceAction(sql,alice,sa,'pushNotice',arg)).notice,null);
+    await dispatch(sql,async ({message})=>{calls.push(message);return 'sent';});
+    assert.equal(calls.length,2);
+    const stop=await deviceAction(sql,alice,sa,'pushNotice',{binding,seq:Number(calls[1].data.seq)});
+    assert.equal(stop.notice.kind,'callEnd');
+    assert.equal(stop.notice.meeting,meeting.meeting);
     await db.exec("begin");
     await add(alice);
     await db.exec("rollback");
