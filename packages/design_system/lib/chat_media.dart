@@ -123,15 +123,19 @@ extension _ChatMedia on _CommunicationState {
               children: [
                 IconButton.filled(
                   tooltip: isPlaying ? 'إيقاف' : 'تشغيل الرسالة الصوتية',
-                  onPressed: capturing || busy
+                  onPressed: widget.inMeeting || capturing || busy
                       ? null
-                      : () => listen(id, a.data),
+                      : () => isPlaying
+                            ? adjustAudio('pause', pausedAudio ? 0 : 1)
+                            : listen(id, a.data),
                   style: IconButton.styleFrom(
                     backgroundColor: teal,
                     foregroundColor: Colors.white,
                   ),
                   icon: Icon(
-                    isPlaying ? Icons.stop_rounded : Icons.play_arrow_rounded,
+                    isPlaying && !pausedAudio
+                        ? Icons.pause_rounded
+                        : Icons.play_arrow_rounded,
                   ),
                 ),
                 const SizedBox(width: 6),
@@ -145,22 +149,46 @@ extension _ChatMedia on _CommunicationState {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (a.peaks.isNotEmpty)
-                            CustomPaint(
-                              size: const Size(double.infinity, 35),
-                              painter: _WavePainter(
-                                a.peaks,
-                                duration > 0
-                                    ? (ms / duration).clamp(0.0, 1.0)
-                                    : 0,
-                              ),
-                            )
-                          else
-                            sub('رسالة صوتية', teal),
+                          LayoutBuilder(
+                            builder: (c, box) {
+                              void move(double x) {
+                                if (isPlaying)
+                                  adjustAudio(
+                                    'seek',
+                                    (duration *
+                                            (x / box.maxWidth).clamp(0.0, 1.0))
+                                        .round(),
+                                  );
+                              }
+
+                              return GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTapDown: isPlaying
+                                    ? (d) => move(d.localPosition.dx)
+                                    : null,
+                                onHorizontalDragUpdate: isPlaying
+                                    ? (d) => move(d.localPosition.dx)
+                                    : null,
+                                child: a.peaks.isNotEmpty
+                                    ? CustomPaint(
+                                        size: const Size(double.infinity, 35),
+                                        painter: _WavePainter(
+                                          a.peaks,
+                                          duration > 0
+                                              ? (ms / duration).clamp(0.0, 1.0)
+                                              : 0,
+                                        ),
+                                      )
+                                    : LinearProgressIndicator(
+                                        value: duration > 0 ? ms / duration : 0,
+                                      ),
+                              );
+                            },
+                          ),
                           if (duration > 0)
                             Text(
                               isPlaying
-                                  ? '${_timeCode(ms)} / ${_timeCode(duration)}'
+                                  ? '${_timeCode(ms)}  −${_timeCode(duration - ms)}'
                                   : _timeCode(duration),
                               style: font(11, FontWeight.w600, teal),
                             ),
@@ -169,6 +197,22 @@ extension _ChatMedia on _CommunicationState {
                     },
                   ),
                 ),
+                if (isPlaying)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(46, 48),
+                      padding: EdgeInsets.zero,
+                    ),
+                    onPressed: () => adjustAudio(
+                      'speed',
+                      speed == 1
+                          ? 1.5
+                          : speed == 1.5
+                          ? 2
+                          : 1,
+                    ),
+                    child: Text('${speed}×'),
+                  ),
               ],
             ),
           ),

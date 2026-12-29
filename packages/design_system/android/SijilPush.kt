@@ -170,10 +170,10 @@ internal object SijilPush {
                 session.optString("project") != project) return
             val allowed = enabled(c)
             p.edit().putLong("last_room_sync",System.currentTimeMillis()).apply()
-            if(allowed&&p.contains("binding")&&data["rings"] is List<*>){
+            if(allowed&&data["rings"] is List<*>){
                 val rings=(data["rings"] as List<*>).filterIsInstance<Map<*,*>>()
                 val old=p.getString("ring_meeting",null)
-                if(old!=null&&p.getString("ring_project",null)==project&&rings.none{it["meeting"]==old})
+                if(old!=null&&p.getString("ring_project",null)==project&&(data["endedCalls"] as? List<*>)?.contains(old)==true)
                     CallAlerts.dismiss(c,old)
                 for(row in rings)if(row["project"]==project && row["kind"]=="call" && row["meeting"] is String){
                     CallAlerts.show(c,JSONObject(row))
@@ -190,6 +190,20 @@ internal object SijilPush {
             }
             resuming = false
             p.edit().putLong(key, state.through).putString("delivered", state.recent).apply()
+        }
+    }
+
+    // Recheck just this invitation. Ignore transport errors, honour the local expiry.
+    fun validateRing(c:Context,id:String) {
+        val p=prefs(c)
+        val saved=SijilRuntime.load(c)?:return
+        val binding=p.getString("binding",null)?:return
+        val seq=p.getLong("ring_seq",0)
+        if(seq<=0||!CallAlerts.current(c,id))return
+        val res=call(saved,"pushNotice",JSONObject().put("seq",seq).put("binding",binding),true)
+        synchronized(SijilRuntime){
+            if(res.has("notice") && res.isNull("notice") && SijilRuntime.load(c)==saved &&
+                p.getString("binding",null)==binding && CallAlerts.current(c,id)) CallAlerts.dismiss(c,id)
         }
     }
 
@@ -213,13 +227,13 @@ internal object SijilPush {
             override fun renew(saved: String) = renewSnapshot(c, saved)
             override fun saveSession(value: String) = SijilRuntime.save(c, value)
             override fun fetch(saved: String, binding: String, seq: Long): Details? {
-                val args = JSONObject().put("binding", binding).put("seq", seq)
+                val args = JSONObject().put("binding", binding).put("seq", seq).put("roomContext",true)
                 val response = call(saved, "pushNotice", args, true)
                 if (response.optString("error").startsWith("انتهت الجلسة")) throw Expired()
                 check(!response.has("error") && response.has("notice"))
                 if (response.isNull("notice")) return null
                 val notice = response.getJSONObject("notice")
-                if(!notice.isNull("meeting") && notice.optString("kind") in setOf("call","callEnd"))incoming=notice
+                if(!notice.isNull("meeting") && notice.optString("kind") in setOf("call","callEnd"))incoming=notice.put("seq",seq)
                 return Details(notice.getString("title"), notice.getString("body"),if(notice.optString("kind")=="chat")notice.optString("project")+":"+notice.optBoolean("staff") else "")
             }
             override fun isActive(id: Int) = manager.activeNotifications.any { it.id == id && it.tag == null }

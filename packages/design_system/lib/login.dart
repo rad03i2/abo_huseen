@@ -311,6 +311,7 @@ List<Widget> account(BuildContext c, Session s) => [
               message(c, 'افتح إعدادات الهاتف ثم إشعارات التطبيق.');
           }
         }),
+        link('فحص إشعارات المجموعة', () => roomPreferences(c, '')),
         link('رنين المكالمات وملء الشاشة', () async {
           try {
             await runtime.invokeMethod<void>('callSettings');

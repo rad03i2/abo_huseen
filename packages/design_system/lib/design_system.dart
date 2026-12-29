@@ -20,6 +20,7 @@ part 'updates.dart';
 part 'communication.dart';
 part 'chat_media.dart';
 part 'chat_people.dart';
+part 'group_tools.dart';
 part 'receipts.dart';
 part 'accounts.dart';
 part 'app_lock.dart';

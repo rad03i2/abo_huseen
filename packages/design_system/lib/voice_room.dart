@@ -28,7 +28,32 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
   final levels = ValueNotifier<Map<String, double>>({});
   final photos = <String, String>{};
   int through = 0, connected = 0, seconds = 0;
-  bool mute = false, speaker = false, ended = false;
+  bool mute = false, speaker = true, ended = false;
+  bool raised = false, confirming = false;
+  int retries = 0;
+  String? gesture, pinned;
+  final attempt = operationId();
+  Future<void> leave() async {
+    if (confirming) return;
+    confirming = true;
+    try {
+      if (!ended &&
+          (manager || me?['host'] == true) &&
+          !await confirm(
+            context,
+            'إنهاء المكالمة للجميع؟',
+            'سينقطع الصوت والفيديو عن كل المشاركين.',
+            ok: 'إنهاء',
+          ))
+        return;
+      if (!mounted) return;
+      release();
+      Navigator.pop(context);
+    } finally {
+      confirming = false;
+    }
+  }
+
   String status = 'جارٍ الاتصال…';
   Timer? sync, clock;
   List packets = [];
@@ -86,6 +111,7 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
     clock?.cancel();
     meterClock?.cancel();
     unawaited(runtime.invokeMethod<void>('callEnd').catchError((_) {}));
+    if (endpoint != null && connected > 0) s.effect('leave');
     if (endpoint != null && s.active && s.generation == epoch)
       unawaited(api('leave').then<void>((_) {}).catchError((_) {}));
   }
@@ -104,9 +130,37 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
   Future<void> join() async {
     if (!current) return;
     try {
+      if (widget.meeting != null) {
+        final info = await api('inspect');
+        if (!current) return;
+        if (info['full'] == true) {
+          end('اكتمل العدد ٨/٨');
+          return;
+        }
+        if (info['ended'] == true ||
+            info['live'] != true ||
+            widget.incoming && info['ring'] != true) {
+          end('انتهت الدعوة');
+          return;
+        }
+      }
       await runtime.invokeMethod('callPermission');
       if (!current) return;
-      final reply = await api('join');
+      Future<RowData> enter() =>
+          api(widget.meeting == null ? 'start' : 'join', {
+            'key': attempt,
+            if (widget.meeting != null) 'intent': 'accept',
+            'incoming': widget.incoming,
+          });
+      RowData reply;
+      try {
+        reply = await enter();
+      } catch (e) {
+        if (e != disconnected || !current) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 480));
+        if (!current) return;
+        reply = await enter();
+      }
       if (reply['ended'] == true) {
         end('انتهت المكالمة');
         return;
@@ -115,6 +169,10 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
       if (!current) {
         if (endpoint != null && s.active && s.generation == epoch)
           await api('leave');
+        return;
+      }
+      if (widget.meeting != null && reply['meeting'] != widget.meeting) {
+        end('تغيّرت المكالمة');
         return;
       }
       await runtime.invokeMethod('callStart', reply);
@@ -167,13 +225,16 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
     }
     setState(() {
       packets = r!['packets'];
+      if (connected == 0 && r['connected'] > 0 && retries == 0)
+        s.effect('join');
       connected = r['connected'];
+      retries = 0;
       peers = rows(reply['peers']);
       status = peers.isEmpty
           ? 'بانتظار انضمام الآخرين'
           : connected == 0
           ? 'جارٍ ربط الصوت…'
-          : 'متصل صوتيًا مع $connected';
+          : 'متصل صوتيًا مع $connected من ${peers.length}';
     });
     sync = Timer(
       Duration(
@@ -190,18 +251,31 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
   Future<void> tick() async {
     if (!current) return;
     try {
-      final change = pendingMute;
+      final change = pendingMute, pulse = gesture;
       final r = await api('sync', {
         if (change != null) 'silence': change,
         'video': camera,
+        'hand': raised,
+        if (pulse != null) 'gesture': pulse,
         'known': photos.keys.toList(),
         'muted': mute,
         'through': through,
         'packets': packets,
       });
+      if (gesture == pulse) gesture = null;
       if (change != null && identical(change, pendingMute)) pendingMute = null;
       if (current) await apply(r);
     } catch (e) {
+      if (current && e == disconnected && retries < 3) {
+        setState(() => status = 'جارٍ استعادة الاتصال…');
+        sync = Timer(
+          Duration(
+            milliseconds: (550 << retries++) + DateTime.now().millisecond % 220,
+          ),
+          tick,
+        );
+        return;
+      }
       end(e is String ? e : 'تعذّر ربط الصوت. جرّب شبكة أخرى وأعد الانضمام');
     }
   }
@@ -285,6 +359,15 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
             fit: StackFit.expand,
             children: [
               child!,
+              if ((person['hand'] ?? 0) > 0 || person['gesture'] != null)
+                Positioned(
+                  top: 6,
+                  right: 8,
+                  child: Text(
+                    "${person['gesture'] ?? ''} ${(person['hand'] ?? 0) > 0 ? '✋ ${person['hand']}' : ''}",
+                    style: font(17, FontWeight.w700, Colors.white),
+                  ),
+                ),
               Positioned(
                 bottom: 0,
                 left: 0,
@@ -383,116 +466,209 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
     final people = [if (me != null) me!, ...peers];
     final ready = !ended && me != null;
     final host = manager || me?['host'] == true;
-    return Scaffold(
-      backgroundColor: const Color(0xff0a262e),
-      body: SafeArea(
-        child: Column(
-          children: [
-            const SizedBox(height: 18),
-            Text(
-              widget.staff ? 'اجتماع المشرفين' : name ?? 'اجتماع المشروع',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: font(20, FontWeight.w700, Colors.white),
-            ),
-            small,
-            Text(
-              ready
-                  ? '${people.length} مشارك  •  ${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, "0")}'
-                  : status,
-              textAlign: TextAlign.center,
-              style: font(15, FontWeight.w500, Colors.white70),
-            ),
-            if (ready)
-              Padding(
-                padding: const EdgeInsets.all(7),
-                child: Text(
-                  silenced ? 'كتم المدير ميكروفونك' : status,
-                  style: font(13, FontWeight.w500, const Color(0xff7ee5cb)),
-                ),
+    if (pinned != null)
+      people.sort(
+        (a, b) => a['endpoint'] == pinned
+            ? -1
+            : b['endpoint'] == pinned
+            ? 1
+            : 0,
+      );
+    return PopScope(
+      canPop: ended,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(leave());
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xff0a262e),
+        body: SafeArea(
+          child: Column(
+            children: [
+              const SizedBox(height: 18),
+              Text(
+                widget.staff ? 'اجتماع المشرفين' : name ?? 'اجتماع المشروع',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: font(20, FontWeight.w700, Colors.white),
               ),
-            Expanded(
-              child: ready
-                  ? LayoutBuilder(
-                      builder: (c, box) {
-                        final cols = box.maxWidth > 600
-                            ? 4
-                            : people.length == 1
-                            ? 1
-                            : 2;
-                        final rows = (people.length / cols).ceil();
-                        return GridView.builder(
-                          padding: const EdgeInsets.all(12),
-                          gridDelegate:
-                              SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: cols,
-                                crossAxisSpacing: 9,
-                                mainAxisSpacing: 9,
-                                mainAxisExtent:
-                                    ((box.maxHeight - 24 - 9 * (rows - 1)) /
-                                            rows)
-                                        .clamp(142.0, 460.0),
-                              ),
-                          itemCount: people.length,
-                          itemBuilder: (_, i) => tile(people[i]),
-                        );
-                      },
-                    )
-                  : Center(
-                      child: Icon(
-                        ended
-                            ? Icons.call_end_rounded
-                            : Icons.phone_in_talk_outlined,
-                        size: 60,
-                        color: Colors.white60,
+              small,
+              Text(
+                ready
+                    ? '${people.length} مشارك  •  ${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, "0")}'
+                    : status,
+                textAlign: TextAlign.center,
+                style: font(15, FontWeight.w500, Colors.white70),
+              ),
+              if (ready)
+                Padding(
+                  padding: const EdgeInsets.all(7),
+                  child: Text(
+                    silenced ? 'كتم المدير ميكروفونك' : status,
+                    style: font(13, FontWeight.w500, const Color(0xff7ee5cb)),
+                  ),
+                ),
+              Expanded(
+                child: ready
+                    ? LayoutBuilder(
+                        builder: (c, box) {
+                          final cols = box.maxWidth > 600
+                              ? 4
+                              : people.length == 1
+                              ? 1
+                              : 2;
+                          final rows = (people.length / cols).ceil();
+                          return GridView.builder(
+                            padding: const EdgeInsets.all(12),
+                            gridDelegate:
+                                SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: cols,
+                                  crossAxisSpacing: 9,
+                                  mainAxisSpacing: 9,
+                                  mainAxisExtent:
+                                      ((box.maxHeight - 24 - 9 * (rows - 1)) /
+                                              rows)
+                                          .clamp(142.0, 460.0),
+                                ),
+                            itemCount: people.length,
+                            itemBuilder: (_, i) => tile(people[i]),
+                          );
+                        },
+                      )
+                    : Center(
+                        child: Icon(
+                          ended
+                              ? Icons.call_end_rounded
+                              : Icons.phone_in_talk_outlined,
+                          size: 60,
+                          color: Colors.white60,
+                        ),
+                      ),
+              ),
+              if (ready)
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  children: [
+                    TextButton.icon(
+                      onPressed: () => setState(() => raised = !raised),
+                      icon: Icon(
+                        raised ? Icons.back_hand : Icons.back_hand_outlined,
+                        color: Colors.white,
+                      ),
+                      label: Text(
+                        raised ? 'إنزال اليد' : 'رفع اليد',
+                        style: font(13, FontWeight.w600, Colors.white),
                       ),
                     ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  if (ready) ...[
-                    IconButton.filled(
-                      tooltip: mute ? 'فتح الميكروفون' : 'كتم',
-                      onPressed: silenced ? null : () => control(true),
-                      icon: Icon(mute ? Icons.mic_off : Icons.mic),
+                    PopupMenuButton<String>(
+                      tooltip: 'تفاعل صامت',
+                      icon: const Icon(
+                        Icons.add_reaction_outlined,
+                        color: Colors.white,
+                      ),
+                      onSelected: (v) => setState(() => gesture = v),
+                      itemBuilder: (_) => [
+                        for (final v in ['👍', '👏', '❤️', '✅'])
+                          PopupMenuItem(value: v, child: Text(v)),
+                      ],
                     ),
+                    if (widget.site == s.project['id'])
+                      IconButton(
+                        tooltip: 'المحادثة',
+                        icon: const Icon(
+                          Icons.chat_outlined,
+                          color: Colors.white,
+                        ),
+                        onPressed: () async {
+                          if (camera) await toggleVideo();
+                          if (!current) return;
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => _Communication(
+                                s,
+                                true,
+                                widget.site,
+                                widget.staff,
+                                inMeeting: true,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    if (people.length > 1)
+                      PopupMenuButton<String>(
+                        tooltip: 'تثبيت مشارك',
+                        icon: const Icon(
+                          Icons.push_pin_outlined,
+                          color: Colors.white,
+                        ),
+                        itemBuilder: (_) => [
+                          for (final m in people)
+                            PopupMenuItem(
+                              value: m['endpoint'],
+                              child: Text(m['name']),
+                            ),
+                        ],
+                        onSelected: (id) =>
+                            setState(() => pinned = pinned == id ? null : id),
+                      ),
+                  ],
+                ),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    if (ready) ...[
+                      IconButton.filled(
+                        tooltip: mute ? 'فتح الميكروفون' : 'كتم',
+                        onPressed: silenced ? null : () => control(true),
+                        icon: Icon(mute ? Icons.mic_off : Icons.mic),
+                      ),
+                      IconButton.filled(
+                        tooltip: camera ? 'إيقاف الكاميرا' : 'تشغيل الكاميرا',
+                        onPressed: changing ? null : toggleVideo,
+                        icon: Icon(
+                          camera ? Icons.videocam : Icons.videocam_off,
+                        ),
+                      ),
+                      IconButton.filled(
+                        tooltip: speaker
+                            ? 'التحويل إلى سماعة الأذن'
+                            : 'تشغيل مكبّر الصوت',
+                        style: IconButton.styleFrom(
+                          backgroundColor: speaker
+                              ? const Color(0xff91ecdb)
+                              : Colors.white24,
+                          foregroundColor: speaker
+                              ? const Color(0xff10313b)
+                              : Colors.white,
+                        ),
+                        onPressed: () => control(false),
+                        icon: Icon(speaker ? Icons.volume_up : Icons.hearing),
+                      ),
+                    ],
                     IconButton.filled(
-                      tooltip: camera ? 'إيقاف الكاميرا' : 'تشغيل الكاميرا',
-                      onPressed: changing ? null : toggleVideo,
-                      icon: Icon(camera ? Icons.videocam : Icons.videocam_off),
-                    ),
-                    IconButton.filled(
-                      tooltip: 'مكبر الصوت',
-                      onPressed: () => control(false),
-                      icon: Icon(speaker ? Icons.volume_up : Icons.hearing),
+                      tooltip: ended
+                          ? 'عودة'
+                          : host
+                          ? 'إنهاء للجميع'
+                          : 'مغادرة',
+                      style: IconButton.styleFrom(
+                        backgroundColor: const Color(0xffda4456),
+                        padding: const EdgeInsets.all(17),
+                      ),
+                      onPressed: leave,
+                      icon: Icon(
+                        ended ? Icons.arrow_forward : Icons.call_end_rounded,
+                      ),
+                      iconSize: 28,
                     ),
                   ],
-                  IconButton.filled(
-                    tooltip: ended
-                        ? 'عودة'
-                        : host
-                        ? 'إنهاء للجميع'
-                        : 'مغادرة',
-                    style: IconButton.styleFrom(
-                      backgroundColor: const Color(0xffda4456),
-                      padding: const EdgeInsets.all(17),
-                    ),
-                    onPressed: () {
-                      release();
-                      Navigator.pop(context);
-                    },
-                    icon: Icon(
-                      ended ? Icons.arrow_forward : Icons.call_end_rounded,
-                    ),
-                    iconSize: 28,
-                  ),
-                ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

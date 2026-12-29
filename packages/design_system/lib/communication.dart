@@ -65,7 +65,14 @@ void openCommunication(
 }
 
 class _Communication extends StatefulWidget {
-  const _Communication(this.s, this.chat, this.project, this.staff);
+  const _Communication(
+    this.s,
+    this.chat,
+    this.project,
+    this.staff, {
+    this.inMeeting = false,
+  });
+  final bool inMeeting;
   final bool staff;
   final Session s;
   final bool chat;
@@ -124,9 +131,38 @@ class _CommunicationState extends State<_Communication>
   Session get s => widget.s;
   bool get chat => widget.chat;
   late final int sessionId;
+  bool revoked = false;
   bool retryRead = false;
+  void rememberDraft() {
+    if (!valid || !chat) return;
+    final value = text.text;
+    unawaited(
+      s.storeRoomDraft(
+        roomKey,
+        value.isEmpty
+            ? null
+            : {
+                'text': value,
+                'offset': text.selection.extentOffset,
+                'reply': reply?['seq'],
+                if (pendingText != null &&
+                    photo == null &&
+                    recording == null &&
+                    pendingText!.length < 6000)
+                  'signature': pendingText,
+                'key': pendingKey,
+              },
+      ),
+    );
+  }
+
+  void paintAudio(VoidCallback fn) {
+    if (mounted) setState(fn);
+  }
+
   bool get valid =>
       s.active &&
+      !revoked &&
       s.generation == sessionId &&
       s.project['id'] == widget.project;
   String get listKey => chat ? 'messages' : 'notices';
@@ -147,7 +183,20 @@ class _CommunicationState extends State<_Communication>
     s.addListener(changed);
     WidgetsBinding.instance.addObserver(this);
     if (chat) {
+      final old = s.roomDraft(roomKey);
+      if (old != null) {
+        text.text = old['text'];
+        text.selection = TextSelection.collapsed(
+          offset: (old['offset'] as int).clamp(0, text.text.length),
+        );
+        pendingText = old['signature'];
+        pendingKey = old['key'];
+        reply = items
+            .where((v) => v['seq'] == old['reply'] && v['removed'] != true)
+            .firstOrNull;
+      }
       scrollController.addListener(scheduleMark);
+      scrollController.addListener(nearEnd);
       visibleRoom(true);
     }
     if (chat)
@@ -178,6 +227,7 @@ class _CommunicationState extends State<_Communication>
   @override
   void dispose() {
     if (chat) {
+      rememberDraft();
       visibleRoom(false);
       typing(false);
     }
@@ -229,6 +279,15 @@ class _CommunicationState extends State<_Communication>
   Future<void> load() async {
     try {
       await action('comm');
+      if (!mounted || !valid) return;
+      for (final msg in rows(room['messages'])) {
+        if (msg['removed'] == true || msg['hidden'] == true) {
+          media.remove(msg['seq']);
+          local.remove(msg['seq']);
+          if (reply?['seq'] == msg['seq']) reply = null;
+          if (playing == msg['seq']) await listen(playing!, Uint8List(0));
+        }
+      }
       if (retryRead) {
         retryRead = false;
         marked = 0;
@@ -245,6 +304,23 @@ class _CommunicationState extends State<_Communication>
         setState(() {
           loading = false;
           error = e is String ? e : 'تعذر الاتصال';
+          if (chat &&
+              e is String &&
+              (e.contains('لا صلاحية') || e.contains('مؤرشف'))) {
+            revoked = true;
+            media.clear();
+            gallery.clear();
+            older.clear();
+            local.clear();
+            text.clear();
+            if (!widget.staff) s.communication = {};
+            unawaited(s.storeRoomDraft(roomKey, null));
+            visibleRoom(false);
+            player?.cancel();
+            unawaited(
+              runtime.invokeMethod<void>('stopVoice').catchError((_) {}),
+            );
+          }
         });
     }
   }
@@ -301,8 +377,33 @@ class _CommunicationState extends State<_Communication>
     }
   }
 
+  String emojiQuery = '';
+  bool showLatest = false, pausedAudio = false;
+  double speed = 1;
+  void nearEnd() {
+    final next = scrollController.hasClients && scrollController.offset > 360;
+    if (next != showLatest && mounted) setState(() => showLatest = next);
+  }
+
+  void latest() {
+    if (scrollController.hasClients)
+      scrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+      );
+  }
+
   final focus = FocusNode();
   final tags = <String>{};
+  final tagKeys = <String, String>{};
+  List<RowData> candidates = [];
+  bool sendingAll = false;
+  int draftVersion = 0;
+  bool tagged(String message, String name) => RegExp(
+    '@' + RegExp.escape(name) + r'(?![\p{L}\p{N}_])',
+    unicode: true,
+  ).hasMatch(message);
   final local = <int, RowData>{};
   RowData? reply;
   int? expanded, playing;
@@ -359,23 +460,45 @@ class _CommunicationState extends State<_Communication>
   }
 
   void query(String value) {
+    draftVersion++;
+    tags.removeWhere((n) => !tagged(value, n));
+    tagKeys.removeWhere((n, k) => !tags.contains(n));
+    rememberDraft();
     typing(value.trim().isNotEmpty);
     searchTimer?.cancel();
-    setState(() => suggestions = []);
+    setState(() {
+      suggestions = [];
+      candidates = [];
+    });
     final token = RegExp(
-      r'(?:^|\s)@([^@\s]{1,40})$',
+      r'(?:^|\s)@([^@\s]{0,40})$',
     ).firstMatch(value)?.group(1);
     if (token == null) return;
     searchTimer = Timer(const Duration(milliseconds: 260), () async {
       try {
-        final result = await extra('Names', {'prefix': token});
+        final result = await extra('Names', {'prefix': token, 'scoped': true});
         if (mounted && valid && text.text == value)
-          setState(() => suggestions = List<String>.from(result['names']));
+          setState(() {
+            candidates = rows(result['choices']);
+            suggestions = candidates.isNotEmpty
+                ? candidates.map((e) => e['name'] as String).toList()
+                : List<String>.from(result['names']);
+            if (room['admin'] == true && 'الجميع'.startsWith(token))
+              suggestions.add('الجميع');
+          });
       } catch (_) {}
     });
   }
 
-  void mention(String name) {
+  void mention(String name, [String? key]) {
+    if (tags.length >= 12 && !tags.contains(name)) {
+      message(context, 'يمكنك الإشارة إلى ١٢ شخصاً فقط');
+      return;
+    }
+    if (key != null && tagKeys[name] != null && tagKeys[name] != key) {
+      message(context, 'اختر شخصاً واحداً بهذا الاسم لكل رسالة');
+      return;
+    }
     final next = text.text.substring(0, text.text.lastIndexOf('@')) + '@$name ';
     if (next.length > 2000) return;
     text.value = TextEditingValue(
@@ -384,8 +507,10 @@ class _CommunicationState extends State<_Communication>
     );
     setState(() {
       suggestions = [];
-      tags.add(name);
+      if (name != 'الجميع') tags.add(name);
+      if (key != null) tagKeys[name] = key;
     });
+    query(next);
     focus.requestFocus();
   }
 
@@ -397,12 +522,45 @@ class _CommunicationState extends State<_Communication>
         !valid ||
         msg.isEmpty && photo == null && recording == null)
       return;
-    if (msg.length > 2000) return;
+    if (msg.length > 2000) {
+      message(context, 'النص يتجاوز ٢٠٠٠ وحدة، اختصره أولاً');
+      return;
+    }
+    if (sendingAll) return;
+    final version = draftVersion;
+    final original = text.text;
+    final names = tags.where((n) => tagged(msg, n)).take(12).toList();
+    final all =
+        room['admin'] == true &&
+        RegExp(r'(?:^|\s)@الجميع(?:$|\s)').hasMatch(msg);
+    final count = (room['memberCount'] ?? 1) - 1;
+    if (all) {
+      sendingAll = true;
+      try {
+        if (!await confirm(
+              context,
+              'تنبيه الجميع؟',
+              'ستصل إشارة إلى $count من أعضاء المجموعة.',
+              ok: 'إرسال',
+            ) ||
+            !mounted ||
+            !valid ||
+            draftVersion != version)
+          return;
+      } finally {
+        sendingAll = false;
+      }
+    }
+    final priorReply = reply;
     final payload = <String, dynamic>{
       'message': msg,
       if (reply != null) 'reply': reply!['seq'],
-      if (tags.isNotEmpty)
-        'mentions': tags.where((n) => msg.contains('@$n')).take(12).toList(),
+      if (names.isNotEmpty) 'mentions': names,
+      if (names.isNotEmpty && names.every(tagKeys.containsKey))
+        'targets': [
+          for (final n in names) {'key': tagKeys[n], 'at': msg.indexOf('@$n')},
+        ],
+      if (all) ...{'everyone': true, 'recipients': count},
       if (photo != null || recording != null) ...{
         'media': photo ?? recording,
         'mediaType': photo != null ? 'photo' : 'voice',
@@ -415,6 +573,15 @@ class _CommunicationState extends State<_Communication>
     }
     setState(() => busy = true);
     try {
+      if (photo == null && recording == null)
+        await s.storeRoomDraft(roomKey, {
+          'text': original,
+          'offset': text.selection.extentOffset,
+          'reply': priorReply?['seq'],
+          'signature': signature,
+          'key': pendingKey,
+        }, durable: true);
+      if (!mounted || !valid) return;
       final res = await action(
         'chatSend',
         args: {...payload, 'key': pendingKey},
@@ -425,19 +592,23 @@ class _CommunicationState extends State<_Communication>
           runtime.invokeMethod<void>('sound', 'sent').catchError((_) {}),
         );
       lastKey = null;
-      text.clear();
+      if (text.text == original && version == draftVersion) text.clear();
       setState(() {
-        reply = null;
+        if (identical(reply, priorReply)) reply = null;
         photo = null;
         recording = null;
         pendingKey = null;
         pendingText = null;
-        suggestions = [];
-        tags.clear();
+        if (text.text.isEmpty) {
+          suggestions = [];
+          tags.clear();
+          tagKeys.clear();
+        }
       });
+      rememberDraft();
       if (res['queued'] == true)
         message(context, 'ستُرسل الرسالة عند عودة الاتصال');
-      if (scrollController.hasClients)
+      if (scrollController.hasClients && !showLatest)
         scrollController.animateTo(
           0,
           duration: const Duration(milliseconds: 190),
@@ -453,12 +624,30 @@ class _CommunicationState extends State<_Communication>
   }
 
   Future<void> attach() async {
+    final source = await options('إرفاق صورة', {
+      'gallery': 'صور الجهاز',
+      if (!widget.inMeeting) 'camera': 'التقاط صورة بالكاميرا',
+    });
+    if (!mounted || !valid || source == null || busy) return;
     setState(() => busy = true);
     try {
-      final bytes = await runtime.invokeMethod<String>('chatPhoto');
+      final bytes = await runtime.invokeMethod<String>('chatPhoto', source);
       if (mounted && valid && bytes != null) setState(() => photo = bytes);
     } catch (_) {
       if (mounted) message(context, 'تعذّر إرفاق الصورة');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> rotatePhoto() async {
+    if (busy || photo == null) return;
+    setState(() => busy = true);
+    try {
+      final result = await runtime.invokeMethod<String>('rotatePhoto', photo);
+      if (mounted && valid && result != null) setState(() => photo = result);
+    } catch (_) {
+      if (mounted) message(context, 'تعذر تدوير الصورة');
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -514,10 +703,28 @@ class _CommunicationState extends State<_Communication>
     }
   }
 
+  Future<void> adjustAudio(String op, num value) async {
+    if (playing == null || widget.inMeeting) return;
+    try {
+      await runtime.invokeMethod('adjustVoice', {'op': op, 'value': value});
+      if (!mounted) return;
+      setState(() {
+        if (op == 'pause') pausedAudio = value == 1;
+        if (op == 'speed') speed = value.toDouble();
+        if (op == 'seek') position.value = value.toInt();
+      });
+    } catch (_) {
+      if (mounted) message(context, 'تعذّر تغيير التشغيل');
+    }
+  }
+
   Future<void> listen(int seq, Uint8List bytes) async {
+    if (widget.inMeeting) return;
     final version = ++playbackEpoch;
     player?.cancel();
     position.value = 0;
+    pausedAudio = false;
+    speed = 1;
     final stop = playing == seq;
     setState(() => playing = null);
     try {
@@ -535,7 +742,7 @@ class _CommunicationState extends State<_Communication>
         playingDuration = ms ?? 0;
       });
       player = Timer.periodic(const Duration(milliseconds: 90), (t) async {
-        if (checkingPosition) return;
+        if (checkingPosition || pausedAudio) return;
         checkingPosition = true;
         var value = -1;
         try {
@@ -614,6 +821,7 @@ class _CommunicationState extends State<_Communication>
         answer['messages'],
       ).where((m) => m['seq'] == e['seq']).firstOrNull;
       if (updated != null) {
+        if (!selected && room['tools'] == true) s.effect('reaction');
         setState(() => local[e['seq']] = updated);
         await load();
         if (mounted && rows(room['messages']).any((m) => m['seq'] == e['seq']))
@@ -625,19 +833,30 @@ class _CommunicationState extends State<_Communication>
   }
 
   void menu(RowData e) {
-    if (room["quiet"] == true) return;
-    s.effect('reaction');
+    if (room['quiet'] == true || e['removed'] == true) {
+      if (room['tools'] == true) messageActions(e);
+      return;
+    }
+    if (room['tools'] != true) s.effect('reaction');
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
       useSafeArea: true,
       builder: (c) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: ListView(
+          shrinkWrap: true,
           children: [
             Wrap(
               children: [
-                for (final symbol in const ['👍', '❤️', '😂', '👏', '😮', '😢'])
+                for (final symbol in [
+                  '👍',
+                  '❤️',
+                  '😂',
+                  '👏',
+                  '😮',
+                  '😢',
+                  if (room['tools'] == true) ...['✅', '👀', '🛠️', '🙏', '⚠️'],
+                ])
                   IconButton(
                     tooltip: symbol,
                     onPressed: () {
@@ -673,6 +892,15 @@ class _CommunicationState extends State<_Communication>
                 peopleSheet('شاهد الرسالة', seen(e));
               },
             ),
+            if (room['tools'] == true)
+              ListTile(
+                leading: const Icon(Icons.more_horiz),
+                title: strong('خيارات الرسالة'),
+                onTap: () {
+                  Navigator.pop(c);
+                  messageActions(e);
+                },
+              ),
             small,
           ],
         ),
@@ -721,7 +949,7 @@ class _CommunicationState extends State<_Communication>
     final names = List<String>.from(e['mentions'] ?? []);
     final value = e['message'] as String;
     if (names.isEmpty)
-      return Text(value, style: font(15).copyWith(height: 1.42));
+      return Text(value, style: font(16).copyWith(height: 1.48));
     final re = RegExp(names.map((n) => RegExp.escape('@$n')).join('|'));
     final spans = <InlineSpan>[];
     var i = 0;
@@ -735,20 +963,29 @@ class _CommunicationState extends State<_Communication>
     spans.add(TextSpan(text: value.substring(i)));
     return Text.rich(
       TextSpan(children: spans),
-      style: font(15).copyWith(height: 1.42),
+      style: font(16).copyWith(height: 1.48),
     );
   }
 
   bool joining = false;
   Future<void> joinRoom(String? meeting) async {
-    if (!valid || busy || joining || capturing) return;
+    if (widget.inMeeting) {
+      Navigator.pop(context);
+      return;
+    }
+    if (!valid ||
+        busy ||
+        joining ||
+        capturing ||
+        meeting == null && room['canStart'] != true)
+      return;
     joining = true;
     try {
       if (meeting == null &&
           !await confirm(
             context,
             'مكالمة صوتية جماعية',
-            'سيرن هاتف أعضاء المجموعة. تبدأ بالصوت فقط، وتستطيع تشغيل الكاميرا لاحقًا. قد تظهر عناوين الشبكة للمشاركين. أبقِ التطبيق مفتوحًا.',
+            '${s.project['name']} • ${room['memberCount'] ?? 0} أعضاء. سيرن هاتف أعضاء المجموعة. تبدأ بالصوت فقط، وتستطيع تشغيل الكاميرا لاحقًا. قد تظهر عناوين الشبكة للمشاركين. أبقِ التطبيق مفتوحًا.',
             ok: 'بدء المكالمة',
           ))
         return;
@@ -814,6 +1051,11 @@ class _CommunicationState extends State<_Communication>
 
   Widget bubble(RowData raw) {
     final e = local[raw['seq']] ?? raw;
+    if (e['hidden'] == true)
+      return TextButton(
+        onPressed: () => change(e, 'hide', {'enabled': false}),
+        child: const Text('مخفية لديك • إظهار'),
+      );
     if (e['meeting'] != null) return invitation(e);
     final mine = e['mine'] == true, id = e['seq'] as int;
     final reactions = rows(e['reactions']);
@@ -844,8 +1086,8 @@ class _CommunicationState extends State<_Communication>
           padding: const EdgeInsets.symmetric(vertical: 3),
           child: Column(
             crossAxisAlignment: mine
-                ? CrossAxisAlignment.end
-                : CrossAxisAlignment.start,
+                ? CrossAxisAlignment.start
+                : CrossAxisAlignment.end,
             children: [
               if (expanded == id)
                 Padding(
@@ -853,7 +1095,7 @@ class _CommunicationState extends State<_Communication>
                   child: sub(isolate(stamp(e['created']))),
                 ),
               Row(
-                textDirection: mine ? TextDirection.ltr : TextDirection.rtl,
+                textDirection: mine ? TextDirection.rtl : TextDirection.ltr,
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   if (!mine) ...[
@@ -866,8 +1108,8 @@ class _CommunicationState extends State<_Communication>
                   Flexible(
                     child: Container(
                       constraints: BoxConstraints(
-                        maxWidth: (MediaQuery.sizeOf(context).width * .77)
-                            .clamp(120, 510)
+                        maxWidth: (MediaQuery.sizeOf(context).width * .82)
+                            .clamp(120, 560)
                             .toDouble(),
                       ),
                       padding: const EdgeInsets.symmetric(
@@ -875,7 +1117,7 @@ class _CommunicationState extends State<_Communication>
                         vertical: 7,
                       ),
                       decoration: BoxDecoration(
-                        color: mine ? const Color(0xffd8f2eb) : Colors.white,
+                        color: mine ? const Color(0xffddf3ef) : Colors.white,
                         borderRadius: BorderRadius.only(
                           topLeft: const Radius.circular(17),
                           topRight: const Radius.circular(17),
@@ -897,9 +1139,15 @@ class _CommunicationState extends State<_Communication>
                                         ? '  •  مشرف'
                                         : '  •  المدير'
                                   : ''}',
-                              style: font(12, FontWeight.w700, teal),
+                              style: font(14, FontWeight.w700, teal),
                             ),
-                          if (e['quote'] != null) quote(e['quote']),
+                          if (e['quote'] != null)
+                            GestureDetector(
+                              onTap: room['tools'] == true
+                                  ? () => messageActions(e['quote'])
+                                  : null,
+                              child: quote(e['quote']),
+                            ),
                           if (e['mediaType'] != null) inlineMedia(e),
                           if (e['mediaType'] == null ||
                               ![
@@ -907,6 +1155,31 @@ class _CommunicationState extends State<_Communication>
                                 '🎙 رسالة صوتية',
                               ].contains(e['message']))
                             bodyText(e),
+                          if (room['tools'] == true && e['removed'] != true)
+                            Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                if (e['interactive'] == true ||
+                                    e['ack'] == true)
+                                  TextButton(
+                                    onPressed: () => messageActions(e),
+                                    child: Text(
+                                      e['interactive'] == true
+                                          ? 'التفاصيل والمشاركة'
+                                          : 'تأكيد الاطلاع',
+                                    ),
+                                  ),
+                                Text(
+                                  "${(e['revision'] ?? 1) > 1 ? 'معدّلة • ' : ''}${stamp(e['created']).substring(11, 16)}",
+                                  style: font(12, FontWeight.w400, muted),
+                                ),
+                                IconButton(
+                                  tooltip: 'خيارات الرسالة',
+                                  icon: const Icon(Icons.more_horiz, size: 18),
+                                  onPressed: () => messageActions(e),
+                                ),
+                              ],
+                            ),
                           if (reactions.isNotEmpty)
                             Wrap(
                               spacing: 4,
@@ -962,12 +1235,25 @@ class _CommunicationState extends State<_Communication>
               child: ListView(
                 scrollDirection: Axis.horizontal,
                 children: [
-                  for (final n in suggestions)
+                  for (final (i, n) in suggestions.indexed)
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 3),
                       child: ActionChip(
-                        label: Text('@$n'),
-                        onPressed: () => mention(n),
+                        avatar:
+                            i < candidates.length &&
+                                candidates[i]['photo'] != null
+                            ? profilePhoto(candidates[i]['photo'], 26)
+                            : null,
+                        label: Text(
+                          i < candidates.length &&
+                                  candidates[i]['disambiguate'] != null
+                              ? '@$n • ${candidates[i]['disambiguate']} ${i + 1}'
+                              : '@$n',
+                        ),
+                        onPressed: () => mention(
+                          n,
+                          i < candidates.length ? candidates[i]['key'] : null,
+                        ),
                       ),
                     ),
                 ],
@@ -1004,6 +1290,12 @@ class _CommunicationState extends State<_Communication>
               Row(
                 children: [
                   if (photo != null)
+                    IconButton(
+                      tooltip: 'تدوير الصورة',
+                      icon: const Icon(Icons.rotate_right),
+                      onPressed: busy ? null : rotatePhoto,
+                    ),
+                  if (photo != null)
                     ClipRRect(
                       borderRadius: radius(12),
                       child: Image.memory(
@@ -1029,19 +1321,28 @@ class _CommunicationState extends State<_Communication>
                     ),
                   const Spacer(),
                   CloseButton(
-                    onPressed: () {
-                      if (playing == -1)
-                        unawaited(runtime.invokeMethod<void>('stopVoice'));
-                      setState(() {
-                        photo = recording = null;
-                        playing = null;
-                      });
-                    },
+                    onPressed: busy
+                        ? null
+                        : () {
+                            if (playing == -1)
+                              unawaited(
+                                runtime.invokeMethod<void>('stopVoice'),
+                              );
+                            setState(() {
+                              photo = recording = null;
+                              playing = null;
+                            });
+                          },
                   ),
                 ],
               ),
             Row(
               children: [
+                IconButton(
+                  tooltip: 'رموز وعبارات',
+                  onPressed: emojis,
+                  icon: const Icon(Icons.emoji_emotions_outlined, color: teal),
+                ),
                 if (photo == null && recording == null)
                   IconButton(
                     tooltip: 'إرفاق صورة',
@@ -1053,9 +1354,8 @@ class _CommunicationState extends State<_Communication>
                     controller: text,
                     focusNode: focus,
                     minLines: 1,
-                    maxLines: 4,
-                    maxLength: 2000,
-                    enabled: !busy,
+                    maxLines: MediaQuery.sizeOf(context).height < 500 ? 2 : 5,
+                    textInputAction: TextInputAction.newline,
                     onChanged: query,
                     decoration: InputDecoration(
                       filled: true,
@@ -1070,7 +1370,9 @@ class _CommunicationState extends State<_Communication>
                         borderSide: BorderSide.none,
                       ),
                       hintText: 'اكتب رسالة…',
-                      counterText: '',
+                      counterText: text.text.length >= 1750
+                          ? '${text.text.length}/2000'
+                          : '',
                     ),
                   ),
                 ),
@@ -1080,7 +1382,7 @@ class _CommunicationState extends State<_Communication>
                     photo == null)
                   IconButton.filled(
                     tooltip: 'تسجيل صوتي',
-                    onPressed: busy ? null : startRecording,
+                    onPressed: busy || widget.inMeeting ? null : startRecording,
                     icon: const Icon(Icons.mic_rounded),
                   )
                 else
@@ -1138,45 +1440,82 @@ class _CommunicationState extends State<_Communication>
       });
     }
     return Scaffold(
+      floatingActionButton: chat && showLatest
+          ? FloatingActionButton.small(
+              heroTag: null,
+              tooltip: 'أحدث الرسائل',
+              onPressed: latest,
+              child: const Icon(Icons.keyboard_arrow_down_rounded),
+            )
+          : null,
+      floatingActionButtonLocation: FloatingActionButtonLocation.endTop,
       appBar: AppBar(
+        titleSpacing: 2,
+        toolbarHeight:
+            (chat ? 76.0 : 56.0) +
+            (MediaQuery.textScalerOf(c).scale(30) - 30).clamp(0, 80),
         leading: iconButton(
           'رجوع',
           FluentIcons.arrow_right_24_regular,
           () => Navigator.pop(c),
         ),
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              widget.staff
-                  ? 'مجموعة المشرفين'
-                  : chat
-                  ? 'مجموعة المشروع'
-                  : 'الإشعارات',
-              style: font(17, FontWeight.w700),
-            ),
-            Text(
-              chat &&
-                      room['typing'] is List &&
-                      (room['typing'] as List).isNotEmpty
-                  ? "${(room['typing'] as List).take(2).join('، ')} يكتب…"
-                  : '${s.project['name'] ?? ''}${chat ? ' • ${room['memberCount'] ?? 0} أعضاء' : ''}',
-              style: font(12, FontWeight.w500, muted),
-            ),
-          ],
+        title: GestureDetector(
+          onTap: chat ? info : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                widget.staff
+                    ? 'مجموعة المشرفين'
+                    : chat
+                    ? s.project['name'] ?? 'مجموعة المشروع'
+                    : 'الإشعارات',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: font(18, FontWeight.w700),
+              ),
+              Text(
+                chat &&
+                        room['typing'] is List &&
+                        (room['typing'] as List).isNotEmpty
+                    ? "${(room['typing'] as List).take(2).join('، ')} يكتب…"
+                    : chat
+                    ? s.offline
+                          ? 'بانتظار الإنترنت'
+                          : '${room['memberCount'] ?? 0} أعضاء'
+                    : s.project['name'] ?? '',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: font(12, FontWeight.w500, muted),
+              ),
+            ],
+          ),
         ),
         actions: [
+          if (chat &&
+              room['tools'] == true &&
+              MediaQuery.sizeOf(c).width >= 390)
+            IconButton(
+              tooltip: 'بحث',
+              onPressed: searchArchive,
+              icon: const Icon(Icons.search),
+            ),
+          if (chat)
+            IconButton(
+              tooltip: 'معلومات المجموعة',
+              onPressed: info,
+              icon: const Icon(Icons.more_vert),
+            ),
           if (!chat && valid) link('سجل الحركات', () => openReceipts(c, s)),
-          if (chat && room['members'] != null)
+          if (chat &&
+              room['members'] != null &&
+              MediaQuery.sizeOf(c).width >= 360)
             IconButton(
               tooltip: 'الأعضاء',
               onPressed: members,
               icon: const Icon(Icons.people_outline_rounded),
             ),
-          if (chat &&
-              (room['canStart'] == true ||
-                  room['callActive'] == true ||
-                  s.manager && room['canStart'] == null))
+          if (chat && (room['canStart'] == true || room['callActive'] == true))
             IconButton(
               tooltip: room['callActive'] == true
                   ? 'انضمام إلى المكالمة'
@@ -1199,6 +1538,56 @@ class _CommunicationState extends State<_Communication>
             : Column(
                 children: [
                   if (loading) const LinearProgressIndicator(),
+                  if (chat &&
+                      rows(room['pins']).isNotEmpty &&
+                      MediaQuery.viewInsetsOf(c).bottom == 0)
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.push_pin_rounded, color: teal),
+                      title: Text(
+                        room['pins'][0]['message'],
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        "${room['pins'][0]['name']} • ${room['pins'].length} مثبّت",
+                        maxLines: 1,
+                      ),
+                      onTap: () => messageActions(room['pins'][0]),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.list),
+                        onPressed: () => archive(filter: 'pinned'),
+                      ),
+                    ),
+                  if (chat && widget.inMeeting)
+                    TextButton.icon(
+                      onPressed: () => Navigator.pop(c),
+                      icon: const Icon(Icons.phone_in_talk),
+                      label: const Text('العودة للمكالمة'),
+                    ),
+                  if (chat &&
+                      !widget.inMeeting &&
+                      room['meeting'] != null &&
+                      room['participants'] != null)
+                    ColoredBox(
+                      color: const Color(0xffd9f5ec),
+                      child: ListTile(
+                        dense: true,
+                        leading: const Icon(Icons.graphic_eq, color: teal),
+                        title: Text(
+                          "مكالمة جارية • ${room['participants']}/8",
+                          style: font(14, FontWeight.w700),
+                        ),
+                        trailing: TextButton(
+                          onPressed: room['participants'] >= 8
+                              ? null
+                              : () => joinRoom(room['meeting']),
+                          child: Text(
+                            room['participants'] >= 8 ? 'مكتملة' : 'انضمام',
+                          ),
+                        ),
+                      ),
+                    ),
                   if (error != null)
                     Padding(
                       padding: const EdgeInsets.all(14),
@@ -1259,7 +1648,46 @@ class _CommunicationState extends State<_Communication>
                                             ),
                                             builder: (ctx) {
                                               visible[all[i]['seq']] = ctx;
-                                              return bubble(all[i]);
+                                              final e = all[i],
+                                                  day = _inboxDay(e);
+                                              return Column(
+                                                children: [
+                                                  if (i == all.length - 1 ||
+                                                      _inboxDay(all[i + 1]) !=
+                                                          day)
+                                                    Padding(
+                                                      padding:
+                                                          const EdgeInsets.all(
+                                                            7,
+                                                          ),
+                                                      child: sub(
+                                                        day == baghdad
+                                                            ? 'اليوم'
+                                                            : dt(baghdad)
+                                                                      .difference(
+                                                                        dt(day),
+                                                                      )
+                                                                      .inDays ==
+                                                                  1
+                                                            ? 'أمس'
+                                                            : dateDisplay(day),
+                                                      ),
+                                                    ),
+                                                  if (i > 0 &&
+                                                      i + 1 ==
+                                                          room['chatUnread'])
+                                                    sub(
+                                                      'رسائل غير مقروءة',
+                                                      teal,
+                                                    ),
+                                                  if (i + 1 < all.length &&
+                                                      e['portraitKey'] !=
+                                                          all[i +
+                                                              1]['portraitKey'])
+                                                    small,
+                                                  bubble(e),
+                                                ],
+                                              );
                                             },
                                           )
                                         : _inboxCard(
@@ -1287,7 +1715,8 @@ class _CommunicationState extends State<_Communication>
   }
 }
 
-String _inboxDay(RowData e) => stamp(e['created']).substring(0, 10);
+String _inboxDay(RowData e) =>
+    e['created'] == null ? baghdad : stamp(e['created']).substring(0, 10);
 Widget _inboxCard(
   BuildContext context,
   Session s,

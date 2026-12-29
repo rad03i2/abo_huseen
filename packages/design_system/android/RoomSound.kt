@@ -43,7 +43,7 @@ internal object RoomSound {
         }.onFailure{stop()}
     }
     fun channel(c:Context,event:String):String{
-        val id="sijil_room_"+event+"_1"
+        val id="sijil_room_"+event+(if(profile(c)=="pack")"_pack_1" else "_1")
         if(Build.VERSION.SDK_INT<26)return id
         val nm=c.getSystemService(NotificationManager::class.java)?:return id
         val original=nm.getNotificationChannel(SijilRuntime.channel(c))
@@ -66,9 +66,14 @@ internal object RoomSound {
         val mode=p.getString("notices_$key","all")
         if(mode=="mute" || mode=="mention"&&!mention || now<p.getLong("until_$key",0))return true
         if(p.getBoolean("night_$key",false)&&java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) !in 7..21)return true
-        val silent=now-p.getLong("last_$key",0)<2000 || recording || CallAlerts.busy || p.contains("ring_meeting")
+        val silent=profile(c)=="off" || now-p.getLong("last_$key",0)<2000 || recording || CallAlerts.busy || p.contains("ring_meeting")
         if(!silent)p.edit().putLong("last_$key",now).apply()
         if(same){
+            if(Build.VERSION.SDK_INT>=26){
+                val nm=c.getSystemService(NotificationManager::class.java)?:return true
+                val ch=nm.getNotificationChannel(channel(c,if(mention)"mention" else "message"))
+                if(ch==null||ch.importance<3||ch.sound==null)return true
+            }
             if(!silent)play(c,if(mention)"mention" else "in_chat")
             return true
         }

@@ -55,6 +55,8 @@ RowData _copy(RowData d) => jsonDecode(jsonEncode(d)) as RowData;
 class _Journal {
   SessionVault? file;
   String owner = '';
+  RowData drafts = {};
+  int lastRoomCheck = 0;
   List<RowData> queue = [];
   final views = <RowData>[];
   String issue = '';
@@ -111,7 +113,10 @@ extension LocalWork on Session {
       if (!startup) return false;
       data = saved;
       homeData = stored['home'] ?? {};
-      communication = stored['comm'] ?? {};
+      book.lastRoomCheck = stored['lastRoomCheck'] ?? 0;
+      book.drafts = stored['drafts'] ?? {};
+      final age = DateTime.now().millisecondsSinceEpoch - book.lastRoomCheck;
+      if (age >= 0 && age < 86400000) communication = stored['comm'] ?? {};
       availableMonths.addAll((stored['months'] as List? ?? []).cast<String>());
       updated = stored['updated'] ?? '';
       _rollDay();
@@ -155,7 +160,13 @@ extension LocalWork on Session {
         'views': book.views.where((r) => !identical(r, data)).toList(),
         'months': availableMonths.toList(),
         'home': homeData,
-        'comm': communication,
+        'drafts': book.drafts,
+        'lastRoomCheck': book.lastRoomCheck,
+        'comm': {...communication}
+          ..remove('rings')
+          ..remove('meeting')
+          ..remove('callActive')
+          ..remove('canStart'),
         'updated': updated,
         'queue': book.queue,
         'issue': book.issue,
@@ -164,6 +175,33 @@ extension LocalWork on Session {
       if (durable) throw 'تعذّر الحفظ على الهاتف. راجع المساحة المتاحة.';
       book.storageFailed = true;
       _tell();
+    }
+  }
+
+  RowData? roomDraft(String key) {
+    final d = _journal.drafts[key];
+    if (d is! RowData) return null;
+    final age = DateTime.now().millisecondsSinceEpoch - (d['at'] as int);
+    return age >= 0 && age < 86400000 ? d : null;
+  }
+
+  Future<void> storeRoomDraft(
+    String key,
+    RowData? value, {
+    bool durable = false,
+  }) async {
+    if (value == null) {
+      _journal.drafts.remove(key);
+    } else {
+      _journal.drafts[key] = {
+        ...value,
+        'at': DateTime.now().millisecondsSinceEpoch,
+      };
+    }
+    if (durable && canStore) {
+      await _saveWork(durable: true);
+    } else {
+      _later();
     }
   }
 

@@ -15,6 +15,7 @@ class RoomApi implements Transport {
       'username': 'test',
       'project': 'p',
       'memberCount': 3,
+      'canStart': q['action'].toString().startsWith('staff'),
       'unread': 0,
       'chatUnread': 0,
       'notices': <RowData>[],

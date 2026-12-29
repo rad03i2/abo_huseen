@@ -85,7 +85,21 @@ extension _ChatPeople on _CommunicationState {
                                       refresh(() => updating.add(key));
                                       final enabled = m['quiet'] != true;
                                       try {
+                                        final duration =
+                                            enabled && room['tools'] == true
+                                            ? await options('مدة منع الكتابة', {
+                                                '60': 'ساعة واحدة',
+                                                '1440': 'يوم واحد',
+                                                '10080': 'أسبوع',
+                                                '0': 'حتى إعادة السماح',
+                                              })
+                                            : '0';
+                                        if (duration == null ||
+                                            !mounted ||
+                                            !valid)
+                                          return;
                                         await extra('Mute', {
+                                          'minutes': int.parse(duration),
                                           'member': key,
                                           'enabled': enabled,
                                         });

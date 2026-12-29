@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +10,7 @@ const dot =
 
 class ChatFixture implements Transport {
   final calls = <RowData>[];
+  Completer<void>? sendGate;
   bool manager = false, active = false, grant = false;
   bool demoMeeting = false;
   int last = 7;
@@ -24,6 +26,9 @@ class ChatFixture implements Transport {
   @override
   Future<RowData> send(RowData q) async {
     calls.add(q);
+    if (q['action'] == 'chatSend') await sendGate?.future;
+    if (q["action"] == "chatCall" && q["args"]["mode"] == "inspect")
+      return {"live": true, "ring": true};
     if (q['action'] == 'chatCall')
       return {
         'meeting': 'live',
@@ -49,6 +54,7 @@ class ChatFixture implements Transport {
       return {'type': q['args']['seq'] == 7 ? 'voice' : 'photo', 'media': dot};
     return {
       'username': 'test',
+      'tools': true,
       'project': 'p',
       'canStart': manager || grant,
       'callActive': active,
@@ -110,10 +116,12 @@ void main() {
   Future<Session> open(
     WidgetTester t,
     ChatFixture api,
-    List<MethodCall> calls,
-  ) async {
+    List<MethodCall> calls, {
+    double width = 365,
+    double scale = 1,
+  }) async {
     t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    t.view.physicalSize = const Size(365, 770);
+    t.view.physicalSize = Size(width, 770);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
     final s = Session(api.manager, api: api)
@@ -149,6 +157,13 @@ void main() {
     await t.pumpWidget(
       MaterialApp(
         theme: theme(),
+        builder: (c, child) => MediaQuery(
+          data: MediaQuery.of(c).copyWith(textScaler: TextScaler.linear(scale)),
+          child: Directionality(
+            textDirection: TextDirection.rtl,
+            child: child!,
+          ),
+        ),
         home: Scaffold(
           body: Builder(
             builder: (c) => button('افتح', () => openCommunication(c, s, true)),
@@ -163,6 +178,37 @@ void main() {
     return s;
   }
 
+  testWidgets('New draft survives delayed acknowledgement', (t) async {
+    final api = ChatFixture()..sendGate = Completer<void>();
+    final s = await open(t, api, []);
+    await t.enterText(find.byType(TextField), 'الأولى');
+    await t.pump();
+    await t.tap(find.byTooltip('إرسال الرسالة'));
+    await t.pump();
+    await t.enterText(find.byType(TextField), 'الثانية');
+    api.sendGate!.complete();
+    await t.pumpAndSettle();
+    expect(find.text('الثانية'), findsOneWidget);
+    expect(s.roomDraft('p:false')?['text'], 'الثانية');
+    expect(api.calls.where((q) => q['action'] == 'chatSend'), hasLength(1));
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('Arabic room layout and repeated opening and teardown', (
+    t,
+  ) async {
+    for (var i = 0; i < 30; i++) {
+      final w = [320, 360, 390, 430, 600, 800][i % 6].toDouble();
+      await open(
+        t,
+        ChatFixture()..manager = true,
+        [],
+        width: w,
+        scale: [1.0, 1.5, 2.0][i ~/ 6 % 3],
+      );
+      expect(t.takeException(), isNull, reason: 'width $w cycle $i');
+      await t.pumpWidget(const SizedBox.shrink());
+    }
+  });
   testWidgets('Read markers, inline media and reaction details for workers', (
     t,
   ) async {
@@ -190,9 +236,14 @@ void main() {
     await t.pumpAndSettle();
     expect(
       calls.where((c) => c.method == 'sound' && c.arguments == 'reaction'),
+      isEmpty,
+    );
+    await t.tap(find.byTooltip('❤️'));
+    await t.pumpAndSettle();
+    expect(
+      calls.where((c) => c.method == 'sound' && c.arguments == 'reaction'),
       hasLength(1),
     );
-    await t.pageBackIfPossible();
     await t.tap(find.byTooltip('تشغيل الرسالة الصوتية'));
     await t.pump();
     expect(find.byTooltip('إيقاف'), findsOneWidget);
@@ -241,7 +292,17 @@ void main() {
     );
     expect(find.byTooltip('تشغيل الكاميرا'), findsOneWidget);
     expect(find.byTooltip('كتم المشارك'), findsOneWidget);
+    expect(find.byTooltip('التحويل إلى سماعة الأذن'), findsOneWidget);
+    await t.tap(find.byTooltip('التحويل إلى سماعة الأذن'));
+    await t.pump();
+    expect(
+      calls.lastWhere((c) => c.method == 'callControl').arguments['speaker'],
+      false,
+    );
     await t.tap(find.byTooltip('إنهاء للجميع'));
+    await t.pumpAndSettle();
+    expect(find.text('إنهاء المكالمة للجميع؟'), findsOneWidget);
+    await t.tap(find.text('إنهاء'));
     await t.pumpAndSettle();
     expect(
       api.calls.any(

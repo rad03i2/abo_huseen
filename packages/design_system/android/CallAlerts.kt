@@ -19,6 +19,14 @@ internal object CallAlerts {
     @Volatile var busy = false
     private fun prefs(c:Context)=c.getSharedPreferences("sijil_private",Context.MODE_PRIVATE)
     @Volatile var foreground=java.lang.ref.WeakReference<Activity>(null)
+    fun resumed(host:Activity) {
+        foreground=java.lang.ref.WeakReference(host)
+        SijilRuntime.visible=true
+    }
+    private fun session(c:Context):String?{
+        val p=prefs(c)
+        return p.getString("ring_session",null)?:p.getString("binding",null)
+    }
     fun isPrivate(c:Context):Boolean = runCatching {
         if(c.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked!=false)return true
         val auth=JSONObject(SijilRuntime.load(c)?:return true).getJSONObject("auth")
@@ -32,7 +40,7 @@ internal object CallAlerts {
     fun status(c:Context):Map<String,Any>{
         val m=c.getSystemService(NotificationManager::class.java)!!
         setup(m)
-        val ch=if(Build.VERSION.SDK_INT>=26)m.getNotificationChannel(channel) else null
+        val ch=if(Build.VERSION.SDK_INT>=26)m.getNotificationChannel(activeChannel(c,m)) else null
         return mapOf("enabled" to SijilPush.enabled(c),"channel" to (ch==null||ch.importance>=4),
           "tone" to (ch==null||ch.sound!=null),"full" to (Build.VERSION.SDK_INT<34||m.canUseFullScreenIntent()),
           "bound" to prefs(c).contains("binding"),"sync" to prefs(c).getLong("last_room_sync",0),
@@ -47,6 +55,12 @@ internal object CallAlerts {
             lockscreenVisibility=Notification.VISIBILITY_PRIVATE
         })
     }
+    private fun activeChannel(c:Context,m:NotificationManager):String{
+        if(Build.VERSION.SDK_INT<26 || RoomSound.profile(c)!="pack")return channel
+        val old=m.getNotificationChannel(channel)?:return channel
+        return if(old.importance>=4 && old.sound==RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            && m.getNotificationChannel("sijil_call_pack_1")!=null)"sijil_call_pack_1" else channel
+    }
     fun settings(c:Context):Intent{
         val mgr=c.getSystemService(NotificationManager::class.java)!!
         setup(mgr)
@@ -59,14 +73,14 @@ internal object CallAlerts {
                 Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,data)
             else -> Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                 .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,c.packageName)
-                .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID,channel)
+                .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID,activeChannel(c,mgr))
         }
         return if(settings.resolveActivity(c.packageManager)!=null)settings else Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,data)
     }
     fun current(c:Context, id:String):Boolean {
         val p=prefs(c)
         return id.isNotBlank() && p.getString(ringing,null)==id &&
-            p.getString("binding",null)!=null && p.getString("ring_binding",null)==p.getString("binding",null) &&
+            session(c)!=null && p.getString("ring_binding",null)==session(c) &&
             p.getLong("ring_until",0)>System.currentTimeMillis() && SijilPush.enabled(c)
     }
 
@@ -91,7 +105,7 @@ internal object CallAlerts {
         val id=p.getString("answered",null)?:return null
         p.edit().remove("answered").apply()
         if(!SijilPush.enabled(c) || p.getLong("ring_until",0)<=System.currentTimeMillis() ||
-            p.getString("binding",null)==null || p.getString("ring_binding",null)!=p.getString("binding",null) ||
+            session(c)==null || p.getString("ring_binding",null)!=session(c) ||
             JSONObject(SijilRuntime.load(c)?:return null).getJSONObject("auth").optString("username")!=user)return null
         return mapOf("meeting" to id,"project" to (p.getString("ring_project",null)?:return null),
             "staff" to p.getBoolean("ring_staff",false))
@@ -156,7 +170,9 @@ internal object CallAlerts {
             builder.addAction(android.R.drawable.ic_menu_close_clear_cancel,"رفض",reject)
                 .addAction(android.R.drawable.sym_action_call,"رد",accept)
         }
-        p.edit().putString(ringing,id).putString("ring_binding",p.getString("binding",null))
+        val token=session(c)?:java.util.UUID.randomUUID().toString()
+        p.edit().putString(ringing,id).putString("ring_session",token).putString("ring_binding",token)
+            .putLong("ring_seq",n.optLong("seq"))
             .putString("ring_project",project).putBoolean("ring_staff",staff)
             .remove("answered").putLong("ring_until",System.currentTimeMillis()+seconds*1000L).commit()
         val notification=builder.build()
@@ -182,10 +198,22 @@ class DeclineCall:BroadcastReceiver(){
 class CallScreen:Activity(){
     private val handler=Handler(Looper.getMainLooper())
     private var id=""
+    private var nextCheck=0L
+    @Volatile private var checking=false
     private val monitor=object:Runnable {
         override fun run(){
             if(!CallAlerts.current(this@CallScreen,id))finish()
-            else handler.postDelayed(this,350)
+            else {
+                val now=SystemClock.elapsedRealtime()
+                if(now>=nextCheck && !checking){
+                    checking=true
+                    nextCheck=now+5000L
+                    SijilRuntime.io.execute{
+                        try{runCatching{SijilPush.validateRing(applicationContext,id)}}finally{checking=false}
+                    }
+                }
+                handler.postDelayed(this,350)
+            }
         }
     }
     @Suppress("DEPRECATION")
@@ -237,6 +265,7 @@ class CallScreen:Activity(){
         button("رد",Color.rgb(0,109,100)){answer()}
         root.addView(buttons,LinearLayout.LayoutParams(-1,-2))
         setContentView(ScrollView(this).apply{isFillViewport=true;addView(root)})
+        nextCheck=SystemClock.elapsedRealtime()+4500L
         handler.post(monitor)
     }
     @Deprecated("Back declines the local invitation") override fun onBackPressed(){CallAlerts.dismiss(this,id);finish()}

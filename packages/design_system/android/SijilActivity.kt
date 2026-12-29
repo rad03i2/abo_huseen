@@ -68,11 +68,13 @@ open class SijilActivity : FlutterActivity() {
         catch(e:Exception){picking=null;throw e}
     }
 
-    private fun camera(result:MethodChannel.Result) {
+    private var chatCapture=false
+    private fun camera(result:MethodChannel.Result,chat:Boolean=false) {
         if(picking!=null){result.error("busy","الاختيار مفتوح",null);return}
+        chatCapture=chat
         picking=result
-        // Only the worker build already declares CAMERA for QR scanning.
-        if(packageName=="iq.sijil.worker" && checkSelfPermission(android.Manifest.permission.CAMERA)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
+        // Both builds declare camera access for meetings.
+        if(checkSelfPermission(android.Manifest.permission.CAMERA)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(android.Manifest.permission.CAMERA),829)
         } else openCamera()
     }
@@ -112,6 +114,12 @@ open class SijilActivity : FlutterActivity() {
             return android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP)
         }
         return portrait(bitmap,orientation)
+    }
+    private fun jpeg(b:Bitmap):String {
+        val out=ByteArrayOutputStream()
+        b.compress(Bitmap.CompressFormat.JPEG,87,out)
+        require(out.size()<=650000)
+        return android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP)
     }
     private fun portrait(bitmap:Bitmap, orientation:Int):String {
         val side=minOf(bitmap.width,bitmap.height)
@@ -214,8 +222,7 @@ open class SijilActivity : FlutterActivity() {
         SijilRuntime.io.execute { runCatching { SijilPush.onResume(app) } }
         super.onResume()
         mutePlatformClick()
-        CallAlerts.foreground=java.lang.ref.WeakReference<android.app.Activity>(this)
-        SijilRuntime.visible = true
+        CallAlerts.resumed(this)
     }
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
@@ -258,7 +265,10 @@ open class SijilActivity : FlutterActivity() {
             val bitmap=data?.extras?.get("data") as? Bitmap
             if(resultCode!=RESULT_OK)reply.success(null)
             else if(bitmap==null)reply.error("camera","تعذر قراءة الصورة",null)
-            else background(reply){portrait(bitmap,1)}
+            else {
+                val chat=chatCapture
+                background(reply){if(chat)jpeg(bitmap) else portrait(bitmap,1)}
+            }
             return
         }
         if (requestCode == 827 || requestCode == 828) {
@@ -417,7 +427,13 @@ open class SijilActivity : FlutterActivity() {
               "authenticate"->gate.authenticate(result)
               "cancelAuth"->{gate.cancel();result.success(null)}
               "contacts"->conversation.request(835,result)
-              "chatPhoto"->pick(true,result,true)
+              "chatPhoto"->if(call.arguments=="camera") camera(result,true) else pick(true,result,true)
+              "rotatePhoto"->background(result){
+                  val raw=android.util.Base64.decode(call.arguments as String,android.util.Base64.DEFAULT)
+                  require(raw.size<=650000)
+                  val src=BitmapFactory.decodeByteArray(raw,0,raw.size)!!
+                  jpeg(Bitmap.createBitmap(src,0,0,src.width,src.height,Matrix().apply{postRotate(90f)},true))
+              }
               "viewingRoom"->{CallAlerts.room=call.arguments as String;result.success(null)}
               "takeAnswer"->result.success(synchronized(SijilRuntime){CallAlerts.take(app,call.arguments as String)})
               "callPermission"->conversation.request(837,result)
@@ -441,6 +457,7 @@ open class SijilActivity : FlutterActivity() {
               "recordVoice"->conversation.request(836,result)
               "finishVoice"->result.success(conversation.stopRecord(call.arguments==true))
               "waveform"->background(result,VoicePeaks.decoder){ VoicePeaks.read(app.cacheDir, call.arguments as ByteArray) }
+              "adjustVoice"->{conversation.adjust(call.argument<String>("op")!!,call.argument<Number>("value")!!);result.success(null)}
               "voicePosition"->result.success(conversation.position())
               "playVoice"->result.success(conversation.play(call.arguments as ByteArray))
               "stopVoice"->{conversation.stopPlayback();result.success(null)}

@@ -1,4 +1,6 @@
 begin;
+alter table sijil.room_state add column quiet_until timestamptz;
+alter table sijil.chat_messages add column mention_targets jsonb, add column everyone boolean not null default false;
 alter table sijil.voice_members add column attempt text, add column raised timestamptz,
  add column gesture text, add column gesture_until timestamptz;
 alter table sijil.chat_messages add column revision int not null default 1,

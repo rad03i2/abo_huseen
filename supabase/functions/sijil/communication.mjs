@@ -1,3 +1,4 @@
+import {groupTools} from "./group.mjs";
 import { Buffer } from "node:buffer";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { check } from "./rules.mjs";
@@ -192,22 +193,26 @@ export async function communicate(sql,u,q,secret=testSecret,relay={}){
  if(op==="chatCall")return voiceRoom(sql,u,p,me,members,a,staff,relay);
  if(q.action.startsWith("pin"))return pinFlow(sql,u,q,me,members,secret);
  const memberKey=m=>createHmac("sha256",secret).update("room:"+p+":"+staff+":"+m.uid).digest("hex").slice(0,32);
+ if(op==="chatTools")return groupTools(sql,u,p,staff,me,members,memberKey,a,invalidate);
  if(op==="chatMute"){
    check(!me.worker&&!me.supervisor&&typeof a.enabled==="boolean","للمدير فقط");
    const target=members.find(m=>m.uid!==u.uid&&memberKey(m)===a.member);
    check(target,"عضو غير موجود");
-   await sql`insert into sijil.room_state(org,project,staff,account,quiet) values(${u.org},${p},${staff},${target.uid},${a.enabled})
-     on conflict(org,project,staff,account) do update set quiet=excluded.quiet,typing_until=null`;
+   const minutes=a.minutes??0;
+   check([0,60,1440,10080].includes(minutes));
+   await sql`insert into sijil.room_state(org,project,staff,account,quiet,quiet_until) values(${u.org},${p},${staff},${target.uid},${a.enabled},
+      case when ${a.enabled&&minutes>0} then now()+${minutes}*interval '1 minute' end)
+     on conflict(org,project,staff,account) do update set quiet=excluded.quiet,quiet_until=excluded.quiet_until,typing_until=null`;
    await invalidate(sql,[u.uid,target.uid]);
    return {ok:true};
  }
  if(["chatTyping","chatSend","chatReact"].includes(op)){
-   const [blocked]=await sql`select 1 from sijil.room_state where project=${p} and org=${u.org} and staff=${staff} and account=${u.uid} and quiet`;
+   const [blocked]=await sql`select 1 from sijil.room_state where project=${p} and org=${u.org} and staff=${staff} and account=${u.uid} and quiet and (quiet_until is null or quiet_until>now())`;
    check(!blocked,"المجموعة للقراءة فقط");
    if(op==="chatTyping"){
      await sql`insert into sijil.room_state(org,project,staff,account,typing_until)
        values(${u.org},${p},${staff},${u.uid},case when ${a.active===true} then now()+interval '6 seconds' end)
-       on conflict(org,project,staff,account) do update set typing_until=excluded.typing_until where not sijil.room_state.quiet`;
+       on conflict(org,project,staff,account) do update set typing_until=excluded.typing_until where not sijil.room_state.quiet or sijil.room_state.quiet_until<=now()`;
      return {ok:true};
    }
    if(op==="chatSend")await sql`update sijil.room_state set typing_until=null where project=${p} and org=${u.org} and staff=${staff} and account=${u.uid}`;
@@ -224,12 +229,14 @@ export async function communicate(sql,u,q,secret=testSecret,relay={}){
  }
  if(op==="chatNames"){
    const prefix=typeof a.prefix==="string"?a.prefix.trim():"";
-   if(prefix.length<1||prefix.length>40)return {names:[]};
-   return {names:[...new Set(members.filter(x=>x.uid!==me.uid&&x.name.toLowerCase().startsWith(prefix.toLowerCase())).map(x=>x.name))].slice(0,6)};
+   if((!prefix&&!a.scoped)||prefix.length>40)return {names:[]};
+   const choices=members.filter(x=>x.uid!==me.uid&&x.name.toLowerCase().startsWith(prefix.toLowerCase())).slice(0,6);
+   return {names:[...new Set(choices.map(x=>x.name))],choices:a.scoped?choices.map(x=>({name:x.name,key:memberKey(x),
+     ...(members.filter(m=>m.name===x.name).length>1?{disambiguate:x.worker?"عامل":x.supervisor?"مشرف":"مدير",photo:x.photo}:{})})):undefined};
  }
  if(op==="chatMedia"){
    check(positive(a.seq));
-   const [row]=await sql`select media,media_type as type from sijil.chat_messages where org=${u.org} and project=${p} and staff=${staff} and seq=${a.seq} and media_type is not null`;
+   const [row]=await sql`select media,media_type as type from sijil.chat_messages where org=${u.org} and project=${p} and staff=${staff} and seq=${a.seq} and not removed and media_type is not null`;
    check(row,"المرفق غير متاح");
    return row;
  }
@@ -238,8 +245,8 @@ export async function communicate(sql,u,q,secret=testSecret,relay={}){
    check(!project.body.archived,"المشروع مؤرشف");
  }
  if(op==="chatReact"){
-   check(positive(a.seq)&&["👍","❤️","😂","👏","😮","😢",""].includes(a.reaction));
-   const [msg]=await sql`select seq from sijil.chat_messages where org=${u.org} and project=${p} and staff=${staff} and seq=${a.seq}`;
+   check(positive(a.seq)&&["👍","❤️","😂","👏","😮","😢","✅","👀","🛠️","🙏","⚠️",""].includes(a.reaction));
+   const [msg]=await sql`select seq from sijil.chat_messages where org=${u.org} and project=${p} and staff=${staff} and seq=${a.seq} and not removed`;
    check(msg,"الرسالة غير متاحة");
    if(a.reaction)await sql`insert into sijil.chat_reactions(message,actor,reaction) values(${a.seq},${me.uid},${a.reaction}) on conflict(message,actor) do update set reaction=excluded.reaction`;
    else await sql`delete from sijil.chat_reactions where message=${a.seq} and actor=${me.uid}`;
@@ -257,25 +264,43 @@ export async function communicate(sql,u,q,secret=testSecret,relay={}){
    check(message.length>0&&message.length<=2000&&key.length>0&&key.length<=100,"اكتب رسالة لا تتجاوز 2000 حرف");
    if(reply!==null){
      check(positive(reply));
-     const [parent]=await sql`select seq from sijil.chat_messages where org=${u.org} and project=${p} and staff=${staff} and seq=${reply}`;
+     const [parent]=await sql`select seq from sijil.chat_messages where org=${u.org} and project=${p} and staff=${staff} and seq=${reply} and not removed`;
      check(parent,"الرد غير متاح");
    }
    const names=a.mentions??[];
    check(Array.isArray(names)&&names.length<=12 && names.every(n=>typeof n==="string" && message.includes("@"+n)&&members.some(x=>x.name===n)),"راجع الأسماء المشار إليها");
+   const targets=a.targets??null;
+   if(targets!==null){
+     check(Array.isArray(targets)&&targets.length<=12&&targets.length===names.length);
+     for(const t of targets){
+       const who=members.find(x=>x.uid!==me.uid&&memberKey(x)===t?.key);
+       check(who&&names.includes(who.name)&&Number.isInteger(t.at)&&t.at>=0&&message.startsWith("@"+who.name,t.at)
+           && !/[\p{L}\p{N}_]/u.test(message[t.at+who.name.length+1]??""),"تحقّق من الإشارة مجددًا");
+     }
+   }
+   const everyone=a.everyone===true;
+   if(everyone){
+     check(!me.worker&&!me.supervisor && a.recipients===members.length-1 && /(?:^|\s)@الجميع(?:$|\s)/u.test(message),"راجع عدد الأعضاء وصلاحية الإشارة");
+     await sql`select pg_advisory_xact_lock(hashtext(${p+":broadcast:"+staff}))`;
+     const [recent]=await sql`select 1 from sijil.chat_messages where project=${p} and staff=${staff} and everyone and created>now()-interval '5 minutes' and client_key<>${key}`;
+     check(!recent,"يمكن تنبيه الجميع مرة كل خمس دقائق");
+   }
+   const mapped=JSON.stringify(targets);
    const mentions=JSON.stringify([...new Set(names)]);
-   const [row]=await sql`insert into sijil.chat_messages(org,project,sender,client_key,name,code,worker,message,staff,reply,mentions,media_type,media)
-    values(${u.org},${p},${u.uid},${key},${me.name},${me.code},${me.worker},${message},${staff},${reply},array(select jsonb_array_elements_text(${mentions}::text::jsonb)),${type},${media})
+   const [row]=await sql`insert into sijil.chat_messages(org,project,sender,client_key,name,code,worker,message,staff,reply,mentions,media_type,media,mention_targets,everyone)
+    values(${u.org},${p},${u.uid},${key},${me.name},${me.code},${me.worker},${message},${staff},${reply},array(select jsonb_array_elements_text(${mentions}::text::jsonb)),${type},${media},nullif(${mapped}::text,'null')::jsonb,${everyone})
     on conflict(sender,client_key) do nothing returning seq`;
    if(row){
      const recipients=members.filter(x=>x.uid!==u.uid);
      for(const m of recipients){
-       const title=me.name+(names.includes(m.name)?" • أشار إليك":staff?" • مجموعة المشرفين":" • رسالة جديدة");
+       const tagged=targets?targets.some(t=>t.key===memberKey(m)):names.includes(m.name)&&members.filter(x=>x.name===m.name).length===1;
+       const title=me.name+(everyone||tagged?" • أشار إليك":staff?" • مجموعة المشرفين":" • رسالة جديدة");
        await sql`insert into sijil.inbox(org,project,recipient,kind,title,body,chat_seq,staff)
        values(${u.org},${p},${m.uid},'chat',${title},${message},${row.seq},${staff})`;
      }
      await invalidate(sql,members.map(x=>x.uid));
    }else{
-     const [old]=await sql`select seq from sijil.chat_messages where sender=${u.uid} and client_key=${key} and project=${p} and staff=${staff} and message=${message} and reply is not distinct from ${reply} and media is not distinct from ${media} and to_jsonb(mentions)=${mentions}::text::jsonb`;
+     const [old]=await sql`select seq from sijil.chat_messages where sender=${u.uid} and client_key=${key} and project=${p} and staff=${staff} and message=${message} and reply is not distinct from ${reply} and media is not distinct from ${media} and everyone=${everyone} and mention_targets is not distinct from nullif(${mapped}::text,'null')::jsonb and to_jsonb(mentions)=${mentions}::text::jsonb`;
      check(old,"مفتاح الرسالة مستخدم");
    }
  }
@@ -296,10 +321,10 @@ export async function communicate(sql,u,q,secret=testSecret,relay={}){
  const [chat]=await sql`select count(*)::int as n from sijil.chat_messages where org=${u.org} and project=${p} and staff=${staff} and sender<>${u.uid}
  and seq>coalesce(case when ${staff} then (select last_seq from sijil.staff_reads where org=${u.org} and project=${p} and recipient=${u.uid})
  else (select last_seq from sijil.chat_reads where org=${u.org} and project=${p} and recipient=${u.uid}) end,0)`;
- const messages=a.summary===true?[]:await sql`select m.seq::float8 as seq,m.meeting,m.name,m.code,m.worker as id,m.worker is null as manager,m.sender,m.sender=${u.uid} as mine,m.message,m.created::text,m.mentions,m.media_type as "mediaType",
+ const messages=a.summary===true?[]:await sql`select m.seq::float8 as seq,m.meeting,m.revision,m.removed,m.activity is not null as interactive,m.confirm_read as ack,m.pinned_until>now() as pinned,m.name,m.code,m.worker as id,m.worker is null as manager,m.sender,m.sender=${u.uid} as mine,m.message,m.created::text,m.mentions,m.media_type as "mediaType",
  case when r.seq is not null then json_build_object('seq',r.seq,'name',r.name,'message',left(r.message,120)) end as quote,
  (select json_agg(t) from (select reaction as emoji,count(*)::int as n,bool_or(actor=${u.uid}) as mine,json_agg(actor) as actors from sijil.chat_reactions where message=m.seq group by reaction order by reaction)t) as reactions
- from sijil.chat_messages m left join sijil.chat_messages r on r.seq=m.reply and m.org=r.org and m.project=r.project and m.staff=r.staff
+ from sijil.chat_messages m left join sijil.chat_messages r on r.seq=m.reply and not r.removed and m.org=r.org and m.project=r.project and m.staff=r.staff
  where m.org=${u.org} and m.project=${p} and m.staff=${staff} and m.seq<${cap(a.beforeMessage)} order by m.seq desc limit 60`;
  const notices=await sql`select seq::float8 as seq,kind,title,body,created::text,read_at is not null as read
  from sijil.inbox where kind<>'callEnd' and org=${u.org} and project=${p} and recipient=${u.uid} and (${split}=false or kind<>'chat') and seq<${cap(a.beforeNotice)} order by seq desc limit 60`;
@@ -329,6 +354,11 @@ export async function communicate(sql,u,q,secret=testSecret,relay={}){
    }
    delete msg.sender;
  }
+ const pins=await sql`select seq::float8 as seq,name,message,revision,confirm_read as ack from sijil.chat_messages where org=${u.org} and project=${p} and staff=${staff} and pinned_until>now() and not removed order by seq desc limit 3`;
+ const hidden=messages.length?await sql`select message::float8 as seq from sijil.group_marks where kind='hide' and actor=${u.uid} and message=any(${messages.map(m=>m.seq)}::bigint[])`:[];
+ for(const msg of messages)if(hidden.some(h=>h.seq===msg.seq)){
+    msg.message="مخفية لديك";msg.hidden=true;msg.quote=null;msg.mediaType=null;msg.reactions=[];
+ }
  const grants=staff?[]:await sql`select account from sijil.call_grants where org=${u.org} and project=${p}`;
  const allowed=new Set(grants.map(r=>r.account));
  const canStart=!me.worker||allowed.has(u.uid);
@@ -338,18 +368,20 @@ export async function communicate(sql,u,q,secret=testSecret,relay={}){
    await sql`select recipient,last_seq::float8 as last from sijil.chat_reads where org=${u.org} and project=${p} and last_seq>0`;
  const readers=marks.flatMap(r=>byAccount.has(r.recipient)?[{...describe(byAccount.get(r.recipient)),lastSeq:r.last}]:[]);
  // Supervisors can administer worker call grants but cannot enumerate other administrators.
- const states=await sql`select account,quiet,typing_until>now() as typing from sijil.room_state where org=${u.org} and project=${p} and staff=${staff} and (quiet or typing_until>now())`;
+ const states=await sql`select account,quiet and (quiet_until is null or quiet_until>now()) as quiet,typing_until>now() as typing from sijil.room_state where org=${u.org} and project=${p} and staff=${staff} and (quiet or typing_until>now())`;
  const quiet=new Set(states.filter(x=>x.quiet).map(x=>x.account));
  const typing=states.filter(x=>!x.quiet&&x.typing&&x.account!==u.uid&&byAccount.has(x.account)).map(x=>byAccount.get(x.account).name);
  const roster=me.worker||me.supervisor&&staff?undefined:members.filter(m=>!me.supervisor||m.worker)
    .map(m=>({...describe(m),quiet:quiet.has(m.uid),canStart:!m.worker||allowed.has(m.uid)}));
  const rings=split&&!staff&&!a.beforeMessage&&!a.beforeNotice?await sql`
-   select i.kind,i.meeting,i.project,i.staff,i.title,i.body,ceil(extract(epoch from (i.created+interval '40 seconds'-now())))::int as remaining
+   select i.seq::float8 as seq,i.kind,i.meeting,i.project,i.staff,i.title,i.body,ceil(extract(epoch from (i.created+interval '40 seconds'-now())))::int as remaining
    from sijil.inbox i join sijil.voice_members v on v.meeting=i.meeting and v.host and v.updated>now()-interval '35 seconds'
    where i.org=${u.org} and i.project=${p} and i.recipient=${u.uid} and i.kind='call' and i.read_at is null
    and i.created>now()-interval '40 seconds' and v.account<>${u.uid} and v.account=any(${members.map(m=>m.uid)}::uuid[])
    and (not i.staff or ${!me.worker}) order by i.seq desc limit 2`:undefined;
- return {rings,participants:active?.participants??0,members:roster,typing,quiet:quiet.has(u.uid),meeting:active?.meeting,canStart,callActive:!!active,readers,photos,deviceNotices,project:p,username:u.name,unread:count.n,chatUnread:chat.n,messages,notices,memberCount:members.length};
+ const ended=rings?await sql`select distinct meeting from sijil.inbox where org=${u.org} and project=${p} and recipient=${u.uid} and kind='callEnd'
+   and created>now()-interval '60 seconds' and (not staff or ${!me.worker}) limit 16`:undefined;
+ return {endedCalls:ended?.map(x=>x.meeting),tools:true,pins,admin:!me.worker&&!me.supervisor,rings,participants:active?.participants??0,members:roster,typing,quiet:quiet.has(u.uid),meeting:active?.meeting,canStart,callActive:!!active,readers,photos,deviceNotices,project:p,username:u.name,unread:count.n,chatUnread:chat.n,messages,notices,memberCount:members.length};
 }
 export async function publishNotices(sql,db,u,delta){
  const event=delta.audit.at(-1);if(!event?.project)return;

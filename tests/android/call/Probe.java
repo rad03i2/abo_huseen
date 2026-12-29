@@ -69,18 +69,47 @@ public final class Probe extends Activity {
     }
 
     // Only in the disposable APK. No Firebase configuration, real account or network request.
+    private Activity screen;
+    private boolean hasLabel(android.view.View v,String label) {
+        if(v instanceof android.widget.Button && label.contentEquals(((android.widget.Button)v).getText())) return true;
+        if(v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group=(android.view.ViewGroup)v;
+            for(int i=0;i<group.getChildCount();i++) if(hasLabel(group.getChildAt(i),label)) return true;
+        }
+        return false;
+    }
     private void ring() {
         try {
             getSharedPreferences("sijil_private",0).edit().putString("binding","test").commit();
             Class<?> type=Class.forName("iq.sijil.common.CallAlerts");
+            getApplication().registerActivityLifecycleCallbacks(new android.app.Application.ActivityLifecycleCallbacks(){
+                public void onActivityResumed(Activity a){
+                    if(a.getClass().getName().equals("iq.sijil.common.CallScreen")) screen=a;
+                }
+                public void onActivityCreated(Activity a,Bundle b){}
+                public void onActivityPaused(Activity a){}
+                public void onActivityStarted(Activity a){}
+                public void onActivityStopped(Activity a){}
+                public void onActivityDestroyed(Activity a){}
+                public void onActivitySaveInstanceState(Activity a,Bundle b){}
+            });
+            type.getMethod("resumed",Activity.class).invoke(type.getField("INSTANCE").get(null),this);
             org.json.JSONObject data=new org.json.JSONObject()
                 .put("meeting",UUID.randomUUID().toString()).put("project","test")
                 .put("staff",false).put("kind","call").put("remaining",25)
                 .put("title","Test").put("body","Test");
             type.getMethod("show",android.content.Context.class,org.json.JSONObject.class)
                 .invoke(type.getField("INSTANCE").get(null),this,data);
-            handler.postDelayed(()->decline(),1200);
+            handler.postDelayed(()->verifyScreen(0),500);
         } catch(Throwable t){Log.e("CallProbe","ring failure",t);}
+    }
+    private void verifyScreen(int n){
+        if(screen==null && n<30){handler.postDelayed(()->verifyScreen(n+1),150);return;}
+        if(screen==null||!hasLabel(screen.getWindow().getDecorView(),"رد")||!hasLabel(screen.getWindow().getDecorView(),"رفض")){
+            Log.e("CallProbe","missing foreground screen or buttons");return;
+        }
+        Log.i("CallProbe","verified automatic foreground call screen and both buttons");
+        decline();
     }
     private void decline(){
         try{
@@ -110,7 +139,7 @@ public final class Probe extends Activity {
         for(android.service.notification.StatusBarNotification item:mgr.getActiveNotifications()) {
             if(item.getId()==id) active=true;
         }
-        if(!ringing && !active)
+        if(!ringing && !active && screen.isFinishing())
             Log.i("CallProbe","verified voice, video offer, restart, decoded levels and incoming call decline");
         else if(attempt<30) handler.postDelayed(()->checkDeclined(mgr,id,attempt+1),150);
         else Log.e("CallProbe","decline failed: ringing="+ringing+", notification="+active);

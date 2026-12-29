@@ -30,6 +30,7 @@ export async function deviceAction(sql, user, sessionId, action, args) {
           select from sijil.assignments a join sijil.workers w on w.org=a.org and w.id=a.worker
           where a.org=i.org and a.project=i.project and a.worker=m.worker
           and coalesce(w.body->>'archived','false')<>'true'))`;
+    if(notice?.kind==="chat" && args.roomContext===true)return {notice};
     if(notice && !notice.meeting)return {notice:{title:notice.title,body:notice.body}};
     return { notice: notice || null };
   }

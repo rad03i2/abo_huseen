@@ -100,7 +100,15 @@ internal class ConversationTools(private val activity: Activity) {
             return duration
         } catch (e: Exception) { stopPlayback(); throw e }
     }
-    fun position():Int = runCatching { player?.let { if (it.isPlaying) it.currentPosition else -1 } ?: -1 }.getOrDefault(-1)
+    fun adjust(op:String,value:Number){
+        val p=checkNotNull(player)
+        when(op){
+            "seek"->p.seekTo(value.toInt().coerceIn(0,p.duration))
+            "pause"->if(value.toInt()==1)p.pause() else p.start()
+            "speed"->{val active=p.isPlaying;p.playbackParams=p.playbackParams.setSpeed(value.toFloat().coerceIn(1f,2f));if(!active)p.pause()}
+        }
+    }
+    fun position():Int = runCatching { player?.currentPosition ?: -1 }.getOrDefault(-1)
     fun stopPlayback() {
         player?.release()
         player = null

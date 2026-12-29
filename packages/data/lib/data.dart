@@ -153,7 +153,9 @@ class Session extends ChangeNotifier {
                 'project': id,
                 'username': result['username'],
                 'notices': deviceNotices,
-                if(result['rings'] is List)'rings':result['rings'],
+                if (result['endedCalls'] is List)
+                  'endedCalls': result['endedCalls'],
+                if (result['rings'] is List) 'rings': result['rings'],
               })
               .catchError((_) {}),
         );
@@ -168,6 +170,7 @@ class Session extends ChangeNotifier {
             rows(communication['notices']).firstOrNull?['seq'] !=
                 rows(result['notices']).firstOrNull?['seq'] ||
             communication.isEmpty;
+        _journal.lastRoomCheck = DateTime.now().millisecondsSinceEpoch;
         communication = result;
         if (modified) _later();
         _tell();
