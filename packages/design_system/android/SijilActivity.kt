@@ -237,8 +237,8 @@ open class SijilActivity : FlutterActivity() {
         network=null
         update?.cancelled=true;update=null;effects?.release();effects=null;progressChannel=null;super.onDestroy()}
 
-    private fun background(result:MethodChannel.Result,work:()->Any?){
-        SijilRuntime.io.execute{
+    private fun background(result:MethodChannel.Result, executor:java.util.concurrent.Executor = SijilRuntime.io, work:()->Any?){
+        executor.execute{
             try{val value=work();runOnUiThread{result.success(value)}}
             catch(_:Exception){runOnUiThread{result.error("runtime","تعذر إكمال العملية على هذا الجهاز",null)}}
         }
@@ -406,12 +406,20 @@ open class SijilActivity : FlutterActivity() {
               "contacts"->conversation.request(835,result)
               "chatPhoto"->pick(true,result,true)
               "callPermission"->conversation.request(837,result)
-              "callStart"->{conversation.close();callAudio.start(call.arguments as Map<*,*>);result.success(null)}
+              "callStart"->{
+                  check(SijilRuntime.visible)
+                  conversation.close()
+                  try { callAudio.start(call.arguments as Map<*,*>); result.success(null) }
+                  catch (_: LinkageError) { callAudio.close(); result.error("voice_engine","تعذر تحميل محرك الصوت",null) }
+                  catch (_: AssertionError) { callAudio.close(); result.error("voice_engine","تعذر تشغيل محرك الصوت",null) }
+              }
               "callControl"->{callAudio.controls(call.argument<Boolean>("mute")!!,call.argument<Boolean>("speaker")!!);result.success(null)}
               "callSync"->result.success(callAudio.exchange(call.arguments as Map<*,*>))
               "callEnd"->{callAudio.close();result.success(null)}
               "recordVoice"->conversation.request(836,result)
               "finishVoice"->result.success(conversation.stopRecord(call.arguments==true))
+              "waveform"->background(result,VoicePeaks.decoder){ VoicePeaks.read(app.cacheDir, call.arguments as ByteArray) }
+              "voicePosition"->result.success(conversation.position())
               "playVoice"->result.success(conversation.play(call.arguments as ByteArray))
               "stopVoice"->{conversation.stopPlayback();result.success(null)}
               "pickPhoto"->if(call.arguments=="camera")camera(result) else pick(true,result)
@@ -442,7 +450,7 @@ open class SijilActivity : FlutterActivity() {
               "loadSession"->background(result){SijilRuntime.load(app)}
               "saveSession"->{val value=call.arguments as String;background(result){SijilRuntime.save(app,value);null}}
               "clearSession"->background(result){SijilRuntime.clear(app);null}
-              "sound"->{effects?.play(call.arguments as String);result.success(null)}
+              "sound"->{if(call.arguments=="reaction")ReactionPop.play() else effects?.play(call.arguments as String);result.success(null)}
               "observeInbox" -> {
                 val inbox = call.arguments as Map<*, *>
                 background(result) { SijilPush.observeInbox(app, inbox); null }

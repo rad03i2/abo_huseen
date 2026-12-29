@@ -75,6 +75,11 @@ async function voiceRoom(sql,u,p,me,members,a,staff,relay){
  let self;
  if(mode==="join"){
    const [size]=await sql`select count(*)::int as n from sijil.voice_members where org=${u.org} and project=${p} and staff=${staff} and account<>${me.uid}`;
+   // Decide whether this is a start or a join under the same lock as membership.
+   if(!size.n && me.worker){
+     const [grant]=await sql`select 1 from sijil.call_grants where org=${u.org} and project=${p} and account=${me.uid}`;
+     check(grant,"تحتاج إلى صلاحية لبدء مكالمة. يمكنك الانضمام إلى مكالمة قائمة");
+   }
    check(size.n<8,"اكتمل عدد المشاركين في المكالمة");
    await sql`delete from sijil.voice_members where org=${u.org} and project=${p} and staff=${staff} and account=${me.uid}`;
    [self]=await sql`insert into sijil.voice_members(org,project,staff,account) values(${u.org},${p},${staff},${me.uid}) returning endpoint`;
@@ -118,6 +123,17 @@ export async function communicate(sql,u,q,secret=testSecret,relay={}){
  check(me,"لا صلاحية للمحادثة في هذا المشروع");
  if(op==="chatCall")return voiceRoom(sql,u,p,me,members,a,staff,relay);
  if(q.action.startsWith("pin"))return pinFlow(sql,u,q,me,members,secret);
+ const memberKey=m=>createHmac("sha256",secret).update("room:"+p+":"+staff+":"+m.uid).digest("hex").slice(0,32);
+ if(op==="chatGrant"){
+   check(!staff && !me.worker && typeof a.enabled==="boolean","لا صلاحية لتغيير إذن الاتصال");
+   const target=members.find(m=>m.worker && memberKey(m)===a.member);
+   check(target,"اختر عاملاً في هذا المشروع");
+   await sql`select pg_advisory_xact_lock(hashtext(${p+":site"}))`;
+   if(a.enabled)await sql`insert into sijil.call_grants(org,project,account,granted_by) values(${u.org},${p},${target.uid},${me.uid}) on conflict(org,project,account) do nothing`;
+   else await sql`delete from sijil.call_grants where org=${u.org} and project=${p} and account=${target.uid}`;
+   await invalidate(sql,members.filter(m=>!m.worker||m.uid===target.uid).map(m=>m.uid));
+   return {ok:true};
+ }
  if(op==="chatNames"){
    const prefix=typeof a.prefix==="string"?a.prefix.trim():"";
    if(prefix.length<1||prefix.length>40)return {names:[]};
@@ -194,7 +210,7 @@ export async function communicate(sql,u,q,secret=testSecret,relay={}){
  else (select last_seq from sijil.chat_reads where org=${u.org} and project=${p} and recipient=${u.uid}) end,0)`;
  const messages=a.summary===true?[]:await sql`select m.seq::float8 as seq,m.name,m.code,m.worker as id,m.worker is null as manager,m.sender,m.sender=${u.uid} as mine,m.message,m.created::text,m.mentions,m.media_type as "mediaType",
  case when r.seq is not null then json_build_object('seq',r.seq,'name',r.name,'message',left(r.message,120)) end as quote,
- (select json_agg(t) from (select reaction as emoji,count(*)::int as n,bool_or(actor=${u.uid}) as mine from sijil.chat_reactions where message=m.seq group by reaction order by reaction)t) as reactions
+ (select json_agg(t) from (select reaction as emoji,count(*)::int as n,bool_or(actor=${u.uid}) as mine,json_agg(actor) as actors from sijil.chat_reactions where message=m.seq group by reaction order by reaction)t) as reactions
  from sijil.chat_messages m left join sijil.chat_messages r on r.seq=m.reply and m.org=r.org and m.project=r.project and m.staff=r.staff
  where m.org=${u.org} and m.project=${p} and m.staff=${staff} and m.seq<${cap(a.beforeMessage)} order by m.seq desc limit 60`;
  const notices=await sql`select seq::float8 as seq,kind,title,body,created::text,read_at is not null as read
@@ -206,14 +222,37 @@ export async function communicate(sql,u,q,secret=testSecret,relay={}){
    const match=members.filter(m=>m.worker&&notice.title==="طلب من "+m.name);
    if(match.length===1)notice.worker=match[0].worker;
  }
- const photos={};
+ const photos={}, byAccount=new Map(members.map(m=>[m.uid,m]));
+ const describe=m=>{
+   const key=memberKey(m);
+   if(m.photo)photos[key]=m.photo;
+   return {key,portraitKey:key,name:m.name,manager:!m.worker,supervisor:m.supervisor,
+     ...(m.worker?{code:m.code}:{}),mine:m.uid===me.uid};
+ };
  for(const msg of messages){
-   const member=members.find(m=>m.uid===msg.sender);
-   if(member?.supervisor)msg.supervisor=true;
-   if(member?.photo){msg.portraitKey=member.uid;photos[member.uid]=member.photo;}
+   const member=byAccount.get(msg.sender);
+   if(member){
+     if(member.supervisor)msg.supervisor=true;
+     msg.portraitKey=describe(member).key;
+   }
+   for(const item of msg.reactions??[]){
+     item.people=item.actors.map(id=>byAccount.get(id)).filter(Boolean).map(describe);
+     delete item.actors;
+   }
    delete msg.sender;
  }
- return {members:me.worker||me.supervisor?undefined:members.map(m=>({name:m.name,code:m.code,supervisor:m.supervisor})),photos,deviceNotices,project:p,username:u.name,unread:count.n,chatUnread:chat.n,messages,notices,memberCount:members.length};
+ const grants=staff?[]:await sql`select account from sijil.call_grants where org=${u.org} and project=${p}`;
+ const allowed=new Set(grants.map(r=>r.account));
+ const canStart=!me.worker||allowed.has(u.uid);
+ const [active]=await sql`select 1 from sijil.voice_members where org=${u.org} and project=${p} and staff=${staff} and updated>=now()-interval '35 seconds' and account<>${me.uid} and account=any(${members.map(m=>m.uid)}::uuid[]) limit 1`;
+ const marks=a.summary===true?[]:staff?
+   await sql`select recipient,last_seq::float8 as last from sijil.staff_reads where org=${u.org} and project=${p} and last_seq>0`:
+   await sql`select recipient,last_seq::float8 as last from sijil.chat_reads where org=${u.org} and project=${p} and last_seq>0`;
+ const readers=marks.flatMap(r=>byAccount.has(r.recipient)?[{...describe(byAccount.get(r.recipient)),lastSeq:r.last}]:[]);
+ // Supervisors can administer worker call grants but cannot enumerate other administrators.
+ const roster=me.worker||me.supervisor&&staff?undefined:members.filter(m=>!me.supervisor||m.worker)
+   .map(m=>({...describe(m),canStart:!m.worker||allowed.has(m.uid)}));
+ return {members:roster,canStart,callActive:!!active,readers,photos,deviceNotices,project:p,username:u.name,unread:count.n,chatUnread:chat.n,messages,notices,memberCount:members.length};
 }
 export async function publishNotices(sql,db,u,delta){
  const event=delta.audit.at(-1);if(!event?.project)return;

@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="iq.sijil.callcheck">
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="36"/>
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <application android:allowBackup="false" android:label="Call check" android:extractNativeLibs="true">
+        <activity android:name=".Probe" android:exported="true"/>
+    </application>
+</manifest>

@@ -76,7 +76,10 @@ void main() {
         await t.tap(find.text('افتح'));
         await t.pumpAndSettle();
         expect(find.byTooltip('الأعضاء'), findsNothing);
-        expect(find.byTooltip('مكالمة صوتية جماعية'), findsOneWidget);
+        expect(
+          find.byTooltip('مكالمة صوتية جماعية'),
+          staff ? findsOneWidget : findsNothing,
+        );
         expect(find.textContaining('2026-12-27'), findsNothing);
         final msg = find.text('أهلًا بالفريق');
         await t.tap(msg);

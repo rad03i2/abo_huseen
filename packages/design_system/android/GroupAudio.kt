@@ -34,12 +34,14 @@ internal class GroupAudio(private val activity: Activity) {
     @Suppress("DEPRECATION")
     fun start(args: Map<*,*>) {
         close()
-        check(SijilRuntime.visible)
+        check(!activity.isFinishing && !activity.isDestroyed)
         val list = mutableListOf(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer())
         val turn = args["relay"] as? Map<*,*>
         if (turn != null) list.add(PeerConnection.IceServer.builder(turn["url"] as String)
             .setUsername(turn["username"] as String).setPassword(turn["password"] as String).createIceServer())
         servers = list
+        // Check the release bootstrap before loading JNI to avoid a native abort.
+        Class.forName("org.jni_zero.JniZero", false, activity.classLoader)
         val factory = engine(activity)
         oldMode = audio.mode
         oldSpeaker = audio.isSpeakerphoneOn
@@ -51,7 +53,7 @@ internal class GroupAudio(private val activity: Activity) {
             activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             source = factory.createAudioSource(MediaConstraints())
             track = factory.createAudioTrack("sijil-audio", source!!)
-        } catch(e: Exception) { close(); throw e }
+        } catch(e: Throwable) { close(); throw e }
     }
     @Suppress("DEPRECATION")
     fun controls(muted: Boolean, speaker: Boolean) {
@@ -84,11 +86,11 @@ internal class GroupAudio(private val activity: Activity) {
         self = ""
         val old = peers.values.toList()
         peers.clear()
-        old.forEach { it.dispose() }
+        old.forEach { runCatching { it.dispose() } }
         outgoing.clear()
-        track?.dispose()
+        runCatching { track?.dispose() }
         track = null
-        source?.dispose()
+        runCatching { source?.dispose() }
         source = null
         activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         runCatching { audio.isSpeakerphoneOn = oldSpeaker; audio.mode = oldMode }

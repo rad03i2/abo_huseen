@@ -91,7 +91,7 @@ internal class ConversationTools(private val activity: Activity) {
         try {
             p.setDataSource(clip.absolutePath)
             p.setOnCompletionListener { if (player === it) stopPlayback() }
-            p.setOnErrorListener { _,_,_ -> stopPlayback(); true }
+            p.setOnErrorListener { current,_,_ -> if (current === player) stopPlayback(); true }
             p.prepare()
             val duration = p.duration
             require(duration in 1..66000)
@@ -99,6 +99,7 @@ internal class ConversationTools(private val activity: Activity) {
             return duration
         } catch (e: Exception) { stopPlayback(); throw e }
     }
+    fun position():Int = runCatching { player?.let { if (it.isPlaying) it.currentPosition else -1 } ?: -1 }.getOrDefault(-1)
     fun stopPlayback() {
         player?.release()
         player = null

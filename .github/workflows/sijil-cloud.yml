@@ -1,7 +1,7 @@
 name: Sijil Supabase Android
 on:
   push:
-    branches: [sijil-cloud-android, fix/reliable-android-updates, feature/site-accounts, feature/worker-qr, fix/whatsapp-worker-caption, feature/offline-work, feature/receipts-payments, feature/chat-access, fix/worker-sharing-hours]
+    branches: [sijil-cloud-android, fix/reliable-android-updates, feature/site-accounts, feature/worker-qr, fix/whatsapp-worker-caption, feature/offline-work, feature/receipts-payments, feature/chat-access, fix/worker-sharing-hours, fix/group-chat-calls]
     paths-ignore: ["**/*.md"]
   workflow_dispatch:
 permissions:
@@ -122,7 +122,7 @@ jobs:
           for dir in packages/data apps/manager apps/worker; do
             (cd "$dir" && flutter test --no-pub -r expanded) || status=1
           done
-          (cd apps/manager && flutter test --no-pub -r expanded --dart-define=APP_MODE=SUPABASE test/notification_test.dart test/updates_test.dart test/site_accounts_test.dart test/invite_share_test.dart test/chat_access_test.dart) || status=1
+          (cd apps/manager && flutter test --no-pub -r expanded --dart-define=APP_MODE=SUPABASE test/notification_test.dart test/updates_test.dart test/site_accounts_test.dart test/invite_share_test.dart test/chat_access_test.dart test/group_upgrade_test.dart) || status=1
           (cd apps/worker && flutter test --no-pub -r expanded --dart-define=APP_MODE=SUPABASE test/invite_test.dart) || status=1
           exit "$status"
 
@@ -156,6 +156,8 @@ jobs:
         run: |
           kotlinc packages/design_system/android/UpdateTransfer.kt tests/android/UpdateTest.kt -include-runtime -d "$RUNNER_TEMP/transfer.jar"
           java -jar "$RUNNER_TEMP/transfer.jar"
+      - name: Install audio fixture generator
+        run: command -v ffmpeg || (sudo apt-get -o Acquire::Retries=3 update -qq && sudo apt-get install -y --no-install-recommends ffmpeg)
       - name: Check signed upgrades and login after cold start, resume and process restart
         run: bash tools/android_startup.sh ${{ matrix.api }}
 
@@ -191,4 +193,4 @@ jobs:
           fi
           grep -Fx "version: $version" apps/worker/pubspec.yaml
           python3 tools/update_manifest.py "$tag" dist > dist/sijil-update.json
-          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk dist/sijil-update.json --target "$GITHUB_SHA" --title "Sijil $version" --notes "مشاركة التطبيق وبيانات الدخول بزرين منفصلين وإرسالها إلى رقم العامل المحفوظ. سياسة الدوام بالساعات وإضافة عامل محسنة وتنسيق اليومية وأجر الساعة الإضافية. ثبّت فوق النسخة الحالية وافتحها أول مرة مع الإنترنت." --latest
+          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk dist/sijil-update.json --target "$GITHUB_SHA" --title "Sijil $version" --notes "إصلاح بدء الاتصال الصوتي وإضافة صلاحية بدء المكالمة لكل عامل. عرض المشاهدات والتفاعلات بالصور، ومعاينة الصور وموجات الصوت داخل المحادثة. ثبّت فوق النسخة الحالية." --latest

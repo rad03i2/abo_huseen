@@ -1,11 +1,16 @@
 part of 'design_system.dart';
 
+final _portraits = <String, Uint8List>{};
 Widget profilePhoto(String source, double size) {
   Widget fallback() => Icon(Icons.account_circle, size: size, color: teal);
   try {
+    final bytes = _portraits.remove(source) ?? base64Decode(source);
+    _portraits[source] = bytes;
+    if (_portraits.length > 64) _portraits.remove(_portraits.keys.first);
     return ClipOval(
       child: Image.memory(
-        base64Decode(source),
+        bytes,
+        gaplessPlayback: true,
         width: size,
         height: size,
         cacheWidth: 160,

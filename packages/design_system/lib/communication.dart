@@ -79,12 +79,56 @@ class _CommunicationState extends State<_Communication>
   final text = TextEditingController();
   final scrollController = ScrollController();
   final older = <RowData>[];
+  final gallery = <String, dynamic>{};
+  final media = <int, Future<_AudioData>>{};
+  final position = ValueNotifier<int>(0);
+  final visible = <int, BuildContext>{};
+  final viewport = GlobalKey();
+  Timer? visibilityCheck;
+  int playingDuration = 0;
+  int playbackEpoch = 0;
+  bool checkingPosition = false;
+  void retryMedia(int id) => setState(() => media.remove(id));
+  void scheduleMark() {
+    if (!chat || !valid || !mounted) return;
+    visibilityCheck?.cancel();
+    visibilityCheck = Timer(
+      const Duration(milliseconds: 180),
+      () => unawaited(mark()),
+    );
+  }
+
+  int visibleThrough() {
+    if (ModalRoute.of(context)?.isCurrent != true ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed)
+      return 0;
+    final area = viewport.currentContext?.findRenderObject();
+    if (area is! RenderBox || !area.hasSize) return 0;
+    visible.removeWhere((_, v) => !v.mounted);
+    int through = 0;
+    for (final pair in visible.entries) {
+      final box = pair.value.findRenderObject();
+      if (box is! RenderBox || !box.attached || !box.hasSize) continue;
+      final bottom = box
+          .localToGlobal(Offset(0, box.size.height), ancestor: area)
+          .dy;
+      if (bottom >= 8 && bottom <= area.size.height + 1 && pair.key > through)
+        through = pair.key;
+    }
+    return through;
+  }
+
   bool busy = false, loading = true, marking = false, more = true;
   String? error, pendingKey, pendingText;
   int marked = 0;
   Session get s => widget.s;
   bool get chat => widget.chat;
-  bool get valid => s.active && s.project['id'] == widget.project;
+  late final int sessionId;
+  bool retryRead = false;
+  bool get valid =>
+      s.active &&
+      s.generation == sessionId &&
+      s.project['id'] == widget.project;
   String get listKey => chat ? 'messages' : 'notices';
   List<RowData> get items {
     final by = <int, RowData>{};
@@ -99,12 +143,15 @@ class _CommunicationState extends State<_Communication>
   @override
   void initState() {
     super.initState();
+    sessionId = s.generation;
     s.addListener(changed);
     WidgetsBinding.instance.addObserver(this);
-    if (widget.staff)
-      poll = Timer.periodic(const Duration(seconds: 8), (_) async {
+    if (chat) scrollController.addListener(scheduleMark);
+    if (chat)
+      poll = Timer.periodic(const Duration(seconds: 6), (_) async {
         if (!mounted ||
             !valid ||
+            ModalRoute.of(context)?.isCurrent != true ||
             busy ||
             polling ||
             marking ||
@@ -133,6 +180,9 @@ class _CommunicationState extends State<_Communication>
     timer?.cancel();
     searchTimer?.cancel();
     player?.cancel();
+    visibilityCheck?.cancel();
+    position.dispose();
+    playbackEpoch++;
     focus.dispose();
     if (capturing)
       unawaited(
@@ -147,7 +197,10 @@ class _CommunicationState extends State<_Communication>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) scheduleMark();
     if (state == AppLifecycleState.paused && mounted) {
+      player?.cancel();
+      playbackEpoch++;
       if (capturing) unawaited(finish(false));
       if (playing != null) setState(() => playing = null);
     }
@@ -165,6 +218,10 @@ class _CommunicationState extends State<_Communication>
   Future<void> load() async {
     try {
       await action('comm');
+      if (retryRead) {
+        retryRead = false;
+        marked = 0;
+      }
       if (mounted) {
         setState(() {
           loading = false;
@@ -182,21 +239,30 @@ class _CommunicationState extends State<_Communication>
   }
 
   Future<void> mark() async {
-    if (!valid || marking || items.isEmpty) return;
-    final through = (items.first['seq'] as num).toInt();
-    if (through <= marked || (chat ? room['chatUnread'] ?? 0 : s.unread) == 0)
+    if (!mounted || !valid || marking || items.isEmpty) return;
+    final through = chat
+        ? visibleThrough()
+        : (items.first['seq'] as num).toInt();
+    if (through <= marked || !chat && s.unread == 0) return;
+    if (chat &&
+        rows(
+          room['readers'],
+        ).any((m) => m['mine'] == true && m['lastSeq'] >= through)) {
+      marked = through;
       return;
+    }
     marked = through;
     marking = true;
     try {
       await action(chat ? 'chatRead' : 'commRead', args: {'through': through});
     } catch (e) {
+      if (chat) retryRead = true;
       if (mounted && !chat) message(context, 'تعذر تعليم الإشعارات كمقروءة');
     } finally {
       marking = false;
       if (mounted) {
         setState(() {});
-        if (valid && items.isNotEmpty && items.first['seq'] > marked)
+        if (!chat && valid && items.isNotEmpty && items.first['seq'] > marked)
           unawaited(mark());
       }
     }
@@ -213,6 +279,7 @@ class _CommunicationState extends State<_Communication>
       final page = rows(r[listKey]);
       if (mounted)
         setState(() {
+          gallery.addAll(Map<String, dynamic>.from(r['photos'] ?? {}));
           older.addAll(page);
           more = page.length == 60;
         });
@@ -366,6 +433,8 @@ class _CommunicationState extends State<_Communication>
         return;
       }
       setState(() {
+        player?.cancel();
+        playbackEpoch++;
         capturing = true;
         seconds = 0;
         playing = null;
@@ -405,63 +474,77 @@ class _CommunicationState extends State<_Communication>
   }
 
   Future<void> listen(int seq, Uint8List bytes) async {
+    final version = ++playbackEpoch;
     player?.cancel();
-    if (playing == seq) {
-      await runtime.invokeMethod('stopVoice');
-      if (mounted) setState(() => playing = null);
-      return;
-    }
-    final ms = await runtime.invokeMethod<int>('playVoice', bytes);
-    if (!mounted) return;
-    setState(() => playing = seq);
-    player = Timer(Duration(milliseconds: ms ?? 0), () {
-      if (mounted) setState(() => playing = null);
-    });
-  }
-
-  Future<void> viewMedia(RowData e) async {
-    if (busy || capturing) return;
-    final id = e['seq'] as int;
-    setState(() => busy = true);
+    position.value = 0;
+    final stop = playing == seq;
+    setState(() => playing = null);
     try {
-      if (playing == id) {
-        await listen(id, Uint8List(0));
+      if (stop) {
+        await runtime.invokeMethod('stopVoice');
         return;
       }
-      final response = await extra('Media', {'seq': id});
-      if (!mounted || !valid) return;
-      final data = base64Decode(response['media']);
-      if (response['type'] == 'voice') {
-        await listen(id, data);
-      } else {
-        await showDialog<void>(
-          context: context,
-          builder: (c) => Dialog.fullscreen(
-            backgroundColor: Colors.black,
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: InteractiveViewer(
-                    maxScale: 5,
-                    child: Image.memory(
-                      data,
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) =>
-                          Center(child: sub('تعذّر عرض الصورة', Colors.white)),
-                    ),
-                  ),
-                ),
-                const SafeArea(child: CloseButton(color: Colors.white)),
-              ],
-            ),
-          ),
-        );
+      final ms = await runtime.invokeMethod<int>('playVoice', bytes);
+      if (!mounted || version != playbackEpoch || !valid) {
+        if (!mounted || !valid) await runtime.invokeMethod('stopVoice');
+        return;
       }
+      setState(() {
+        playing = seq;
+        playingDuration = ms ?? 0;
+      });
+      player = Timer.periodic(const Duration(milliseconds: 90), (t) async {
+        if (checkingPosition) return;
+        checkingPosition = true;
+        var value = -1;
+        try {
+          value = await runtime.invokeMethod<int>('voicePosition') ?? -1;
+        } catch (_) {
+        } finally {
+          checkingPosition = false;
+        }
+        if (!mounted || version != playbackEpoch) {
+          t.cancel();
+          return;
+        }
+        if (value < 0 || value >= playingDuration) {
+          t.cancel();
+          position.value = 0;
+          setState(() => playing = null);
+        } else {
+          position.value = value;
+        }
+      });
     } catch (_) {
-      if (mounted) message(context, 'تعذّر فتح المرفق');
-    } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted && version == playbackEpoch)
+        message(context, 'تعذر تشغيل التسجيل');
     }
+  }
+
+  Future<void> zoom(Uint8List data) async {
+    await showDialog<void>(
+      context: context,
+      builder: (c) => Dialog.fullscreen(
+        backgroundColor: Colors.black,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: InteractiveViewer(
+                maxScale: 5,
+                child: Image.memory(
+                  data,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) =>
+                      Center(child: sub('تعذر عرض الصورة', Colors.white)),
+                ),
+              ),
+            ),
+            const SafeArea(child: CloseButton(color: Colors.white)),
+          ],
+        ),
+      ),
+    );
+    if (mounted) scheduleMark();
   }
 
   void chooseReply(RowData e) {
@@ -499,64 +582,68 @@ class _CommunicationState extends State<_Communication>
     }
   }
 
-  void menu(RowData e) => showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    useSafeArea: true,
-    builder: (c) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Wrap(
-            children: [
-              for (final symbol in const ['👍', '❤️', '😂', '👏', '😮', '😢'])
-                IconButton(
-                  tooltip: symbol,
-                  onPressed: () {
-                    Navigator.pop(c);
-                    unawaited(react(e, symbol));
-                  },
-                  icon: Text(symbol, style: const TextStyle(fontSize: 25)),
-                ),
-            ],
-          ),
-          ListTile(
-            leading: const Icon(Icons.reply_rounded),
-            title: strong('رد'),
-            onTap: () {
-              Navigator.pop(c);
-              chooseReply(e);
-            },
-          ),
-          small,
-        ],
-      ),
-    ),
-  );
-  void members() {
-    final people = rows(room['members']);
+  void menu(RowData e) {
+    s.effect('reaction');
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      useSafeArea: true,
       builder: (c) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Center(child: strong('الأعضاء • ${people.length}')),
-            small,
-            for (final m in people)
+            Wrap(
+              children: [
+                for (final symbol in const ['👍', '❤️', '😂', '👏', '😮', '😢'])
+                  IconButton(
+                    tooltip: symbol,
+                    onPressed: () {
+                      Navigator.pop(c);
+                      unawaited(react(e, symbol));
+                    },
+                    icon: Text(symbol, style: const TextStyle(fontSize: 25)),
+                  ),
+              ],
+            ),
+            ListTile(
+              leading: const Icon(Icons.reply_rounded),
+              title: strong('رد'),
+              onTap: () {
+                Navigator.pop(c);
+                chooseReply(e);
+              },
+            ),
+            if (rows(e['reactions']).isNotEmpty)
               ListTile(
-                leading: const CircleAvatar(child: Icon(Icons.person_outline)),
-                title: Text(m['name']),
-                trailing: sub(
-                  m['code'] ?? (m['supervisor'] == true ? 'مشرف' : 'المدير'),
-                ),
+                leading: const Icon(Icons.emoji_emotions_outlined),
+                title: strong('التفاعلات'),
+                onTap: () {
+                  Navigator.pop(c);
+                  reactors(e);
+                },
               ),
+            ListTile(
+              leading: const Icon(Icons.visibility_outlined),
+              title: strong('شاهد الرسالة • ${seen(e).length}'),
+              onTap: () {
+                Navigator.pop(c);
+                peopleSheet('شاهد الرسالة', seen(e));
+              },
+            ),
+            small,
           ],
         ),
       ),
     );
   }
+
+  void members() => peopleSheet(
+    s.data['supervisor'] == true && !widget.staff
+        ? 'صلاحيات اتصال العمال'
+        : 'الأعضاء',
+    rows(room['members']),
+    grants: !widget.staff,
+  );
 
   Widget quote(RowData e) => Container(
     constraints: const BoxConstraints(maxWidth: 360),
@@ -695,24 +782,7 @@ class _CommunicationState extends State<_Communication>
                               style: font(12, FontWeight.w700, teal),
                             ),
                           if (e['quote'] != null) quote(e['quote']),
-                          if (e['mediaType'] != null)
-                            TextButton.icon(
-                              onPressed: () => viewMedia(e),
-                              icon: Icon(
-                                e['mediaType'] == 'photo'
-                                    ? Icons.image_outlined
-                                    : playing == id
-                                    ? Icons.stop_circle
-                                    : Icons.play_circle,
-                              ),
-                              label: Text(
-                                e['mediaType'] == 'photo'
-                                    ? 'عرض الصورة'
-                                    : playing == id
-                                    ? 'إيقاف'
-                                    : 'تشغيل الرسالة الصوتية',
-                              ),
-                            ),
+                          if (e['mediaType'] != null) inlineMedia(e),
                           if (e['mediaType'] == null ||
                               ![
                                 '📷 صورة',
@@ -725,7 +795,7 @@ class _CommunicationState extends State<_Communication>
                               children: [
                                 for (final r in reactions)
                                   InkWell(
-                                    onTap: () => react(e, r['emoji']),
+                                    onTap: () => reactors(e),
                                     child: Container(
                                       margin: const EdgeInsets.only(top: 5),
                                       padding: const EdgeInsets.symmetric(
@@ -752,6 +822,7 @@ class _CommunicationState extends State<_Communication>
                   ),
                 ],
               ),
+              readFaces(e),
             ],
           ),
         ),
@@ -915,8 +986,12 @@ class _CommunicationState extends State<_Communication>
       ),
     ),
   );
-  Widget avatar(RowData e) => room['photos']?[e['portraitKey']] != null
-      ? profilePhoto(room['photos'][e['portraitKey']], 43)
+  Widget avatar(RowData e) =>
+      (room['photos']?[e['portraitKey']] ?? gallery[e['portraitKey']]) != null
+      ? profilePhoto(
+          room['photos']?[e['portraitKey']] ?? gallery[e['portraitKey']],
+          43,
+        )
       : e['manager'] == true
       ? Container(
           width: 43,
@@ -939,6 +1014,11 @@ class _CommunicationState extends State<_Communication>
               .toList()
         : <RowData>[];
     final all = items;
+    if (chat && all.isNotEmpty && all.first['seq'] > marked) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) scheduleMark();
+      });
+    }
     return Scaffold(
       appBar: AppBar(
         leading: iconButton(
@@ -971,10 +1051,20 @@ class _CommunicationState extends State<_Communication>
               onPressed: members,
               icon: const Icon(Icons.people_outline_rounded),
             ),
-          if (chat)
+          if (chat &&
+              (room['canStart'] == true ||
+                  room['callActive'] == true ||
+                  s.manager && room['canStart'] == null))
             IconButton(
-              tooltip: 'مكالمة صوتية جماعية',
-              icon: const Icon(Icons.call_outlined, color: teal),
+              tooltip: room['callActive'] == true
+                  ? 'انضمام إلى المكالمة'
+                  : 'مكالمة صوتية جماعية',
+              icon: Icon(
+                room['callActive'] == true
+                    ? Icons.phone_in_talk_rounded
+                    : Icons.call_outlined,
+                color: teal,
+              ),
               onPressed: !valid || busy || capturing
                   ? null
                   : () async {
@@ -988,6 +1078,8 @@ class _CommunicationState extends State<_Communication>
                           !valid)
                         return;
                       if (!c.mounted) return;
+                      if (playing != null) await listen(playing!, Uint8List(0));
+                      if (!c.mounted || !valid) return;
                       await Navigator.push(
                         c,
                         MaterialPageRoute(
@@ -995,6 +1087,7 @@ class _CommunicationState extends State<_Communication>
                               _VoiceRoom(s, widget.project, widget.staff),
                         ),
                       );
+                      if (mounted && valid) await load();
                     },
             ),
         ],
@@ -1023,6 +1116,7 @@ class _CommunicationState extends State<_Communication>
                             ),
                           )
                         : ListView.builder(
+                            key: viewport,
                             controller: scrollController,
                             reverse: chat,
                             padding: chat
@@ -1058,7 +1152,15 @@ class _CommunicationState extends State<_Communication>
                                       outline: true,
                                     )
                                   : (chat
-                                        ? bubble(all[i])
+                                        ? Builder(
+                                            key: ValueKey(
+                                              'visible-${all[i]['seq']}',
+                                            ),
+                                            builder: (ctx) {
+                                              visible[all[i]['seq']] = ctx;
+                                              return bubble(all[i]);
+                                            },
+                                          )
                                         : _inboxCard(
                                             c,
                                             s,

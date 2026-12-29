@@ -27,7 +27,7 @@ cleanup() {
   if [[ "$?" != 0 ]]; then
     tail -30 "$RUNNER_TEMP/emulator.log"
     timeout 8 adb logcat -b crash -d | tail -60 || true
-    timeout 8 adb logcat -d -t 600 | grep -E 'AndroidRuntime|FATAL|Exception|iq.sijil|flutter|ANR in' | tail -90 || true
+    timeout 8 adb logcat -d -t 600 | grep -E 'CallProbe|org.webrtc|jni_zero|AndroidRuntime|FATAL|Exception|iq.sijil|flutter|ANR in' | tail -90 || true
     timeout 8 adb shell dumpsys window | grep mCurrentFocus || true
   fi
   kill "$emulator_pid" 2>/dev/null || true
@@ -47,6 +47,7 @@ adb shell getprop ro.product.cpu.abilist
 version="$(awk '/^version: / {print $2}' apps/manager/pubspec.yaml)"
 tag="v${version/+/-build}"
 grep -Fx "version: $version" apps/worker/pubspec.yaml
+bash tools/call_probe.sh dist/sijil-manager.apk
 bash tools/build_update_check.sh dist "$RUNNER_TEMP/check.apk"
 adb install "$RUNNER_TEMP/check.apk"
 
@@ -60,10 +61,10 @@ for role in manager worker; do
       digest=36bdd2c52431a9449aa407beddc3d67129d4152eefbea6ec21e99b9c8902fa7c
     fi
   else
-    previous=v1.9.0-build18
-    digest=d8e17b2f76c57db0d61a35885d5b37b38ba0b0da71bf252d0cb45c4c089555b5
+    previous=v1.9.1-build19
+    digest=23bbf3103813c7a57d0dea4081583996928dd8c0717d6707391b268a964a7c2c
     if [[ "$role" == manager ]]; then
-      digest=a1ee8dd6e0461270f8f82258fc5ac3b3913e09afa36e886433a0dac949d8ed55
+      digest=d693984cbd89bac323827c07d167b411784858acb336191f6c674665ce963a58
     fi
   fi
   curl -fsSL --retry 3 --max-time 105 "https://github.com/rad03i2/abo_huseen/releases/download/$previous/sijil-$role.apk" -o "$old"

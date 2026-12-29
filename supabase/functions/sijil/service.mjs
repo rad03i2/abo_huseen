@@ -174,7 +174,7 @@ export async function serve(store, q) {
     check(store.device && store.sessionId, "الإشعارات متاحة في النسخة السحابية");
     return await store.device(u, store.sessionId(q.token), op, a);
   }
-  if (["comm","chatSend","commRead","chatRead","chatNames","chatCall","staffCall","chatReact","chatMedia","staffComm","staffSend","staffRead","staffNames","staffReact","staffMedia","pinVerify","pinList","pinRequest","pinSet"].includes(op)) {
+  if (["comm","chatSend","commRead","chatRead","chatNames","chatCall","chatGrant","staffCall","chatReact","chatMedia","staffComm","staffSend","staffRead","staffNames","staffReact","staffMedia","pinVerify","pinList","pinRequest","pinSet"].includes(op)) {
     check(store.communication,"المحادثة متاحة في النسخة السحابية");
     return await store.communication(u,q);
   }
