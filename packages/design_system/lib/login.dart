@@ -311,6 +311,17 @@ List<Widget> account(BuildContext c, Session s) => [
               message(c, 'افتح إعدادات الهاتف ثم إشعارات التطبيق.');
           }
         }),
+        link('رنين المكالمات وملء الشاشة', () async {
+          try {
+            await runtime.invokeMethod<void>('callSettings');
+          } catch (_) {
+            if (c.mounted)
+              message(
+                c,
+                'راجع إذن ملء الشاشة وإشعارات المكالمات في إعدادات الهاتف.',
+              );
+          }
+        }),
       ],
       link('إيقاف إشعارات هذا الهاتف', () async {
         try {

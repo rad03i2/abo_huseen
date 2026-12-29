@@ -102,6 +102,12 @@ async function voiceRoom(sql,u,p,me,members,a,staff,relay){
    check(room.filter(r=>r.fresh&&ids.includes(r.account)).length<8,"اكتمل عدد المشاركين في المكالمة");
    [self]=await sql`insert into sijil.voice_members(org,project,staff,account,meeting,host)
      values(${u.org},${p},${staff},${me.uid},coalesce(${current?.meeting??null}::uuid,gen_random_uuid()),${!current}) returning *`;
+   if(current){
+     const [restriction]=await sql`select 1 from sijil.room_state where org=${u.org} and project=${p} and staff=${staff} and account=${u.uid} and muted_meeting=${self.meeting}`;
+     if(restriction){
+       [self]=await sql`update sijil.voice_members set muted=true,silenced=true where endpoint=${self.endpoint} returning *`;
+     }
+   }
    if(!current){
      const title=me.name+" بدأ مكالمة";
      await sql`insert into sijil.chat_messages(org,project,sender,client_key,name,code,worker,message,staff,meeting)
@@ -115,6 +121,9 @@ async function voiceRoom(sql,u,p,me,members,a,staff,relay){
    if(a.silence){
      const target=room.find(r=>r.endpoint===a.silence.endpoint);
      check(manager && target && target.account!==u.uid && typeof a.silence.enabled==="boolean","لا صلاحية لكتم المشارك");
+     await sql`insert into sijil.room_state(org,project,staff,account,muted_meeting)
+       values(${u.org},${p},${staff},${target.account},${a.silence.enabled?current.meeting:null})
+       on conflict(org,project,staff,account) do update set muted_meeting=excluded.muted_meeting`;
      await sql`update sijil.voice_members set silenced=${a.silence.enabled},muted=true where endpoint=${target.endpoint}`;
    }
    [self]=await sql`update sijil.voice_members set updated=now(),muted=silenced or ${a.muted===true},video=${a.video===true} where endpoint=${endpoint} and account=${me.uid} returning *`;

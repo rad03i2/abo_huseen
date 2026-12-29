@@ -418,7 +418,7 @@ open class SijilActivity : FlutterActivity() {
               "contacts"->conversation.request(835,result)
               "chatPhoto"->pick(true,result,true)
               "viewingRoom"->{CallAlerts.room=call.arguments as String;result.success(null)}
-              "takeAnswer"->result.success(CallAlerts.take(app,call.arguments as String))
+              "takeAnswer"->result.success(synchronized(SijilRuntime){CallAlerts.take(app,call.arguments as String)})
               "callPermission"->conversation.request(837,result)
               "callStart"->{
                   check(SijilRuntime.visible)
@@ -477,6 +477,10 @@ open class SijilActivity : FlutterActivity() {
                 background(result) { SijilPush.observeInbox(app, inbox); null }
               }
               "testNotification" -> background(result) { SijilRuntime.testNotification(app) }
+              "callSettings"->{
+                  startActivity(CallAlerts.settings(this))
+                  result.success(null)
+              }
               "notificationSettings" -> {
                 try {
                     startActivity(SijilRuntime.notificationSettings(app))

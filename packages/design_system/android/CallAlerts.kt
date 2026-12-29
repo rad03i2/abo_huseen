@@ -18,6 +18,31 @@ internal object CallAlerts {
     @Volatile var room = ""
     @Volatile var busy = false
     private fun prefs(c:Context)=c.getSharedPreferences("sijil_private",Context.MODE_PRIVATE)
+    private fun setup(manager:NotificationManager){
+        if(Build.VERSION.SDK_INT<26 || manager.getNotificationChannel(channel)!=null)return
+        val attrs=AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build()
+        manager.createNotificationChannel(NotificationChannel(channel,"المكالمات الواردة",NotificationManager.IMPORTANCE_HIGH).apply{
+            setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),attrs)
+            enableVibration(true)
+            lockscreenVisibility=Notification.VISIBILITY_PRIVATE
+        })
+    }
+    fun settings(c:Context):Intent{
+        val mgr=c.getSystemService(NotificationManager::class.java)!!
+        setup(mgr)
+        val data=android.net.Uri.parse("package:${c.packageName}")
+        val settings=when {
+            Build.VERSION.SDK_INT<26 -> Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,data)
+            !mgr.areNotificationsEnabled() -> Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,c.packageName)
+            Build.VERSION.SDK_INT>=34 && !mgr.canUseFullScreenIntent() ->
+                Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,data)
+            else -> Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,c.packageName)
+                .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID,channel)
+        }
+        return if(settings.resolveActivity(c.packageManager)!=null)settings else Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,data)
+    }
     fun current(c:Context, id:String):Boolean {
         val p=prefs(c)
         return id.isNotBlank() && p.getString(ringing,null)==id &&
@@ -25,13 +50,13 @@ internal object CallAlerts {
             p.getLong("ring_until",0)>System.currentTimeMillis() && SijilPush.enabled(c)
     }
 
-    fun dismiss(c:Context,id:String){
+    @Synchronized fun dismiss(c:Context,id:String){
         val p=prefs(c)
         if(id.isEmpty() || p.getString(ringing,null)!=id)return
         p.edit().remove(ringing).apply()
         c.getSystemService(NotificationManager::class.java)?.cancel(notificationId)
     }
-    fun accept(c:Context,id:String){
+    @Synchronized fun accept(c:Context,id:String){
         if(!current(c,id))return
         prefs(c).edit().putString("answered",id).commit()
         dismiss(c,id)
@@ -66,25 +91,23 @@ internal object CallAlerts {
         val seconds=n.optInt("remaining").coerceIn(0,40)
         if(busy || seconds==0 || p.getString("ended_call",null)==id || (SijilRuntime.visible && room=="$project:$staff"))return true
         val manager=c.getSystemService(NotificationManager::class.java)?:return false
+        setup(manager)
+        if(Build.VERSION.SDK_INT>=26 && manager.getNotificationChannel(channel)?.importance==NotificationManager.IMPORTANCE_NONE)return true
         val uri=RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
         val attrs=AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build()
-        if(Build.VERSION.SDK_INT>=26){
-            manager.createNotificationChannel(NotificationChannel(channel,"المكالمات الواردة",NotificationManager.IMPORTANCE_HIGH).apply{
-                setSound(uri,attrs)
-                enableVibration(true)
-                lockscreenVisibility=Notification.VISIBILITY_PRIVATE
-            })
-            if(manager.getNotificationChannel(channel)?.importance==NotificationManager.IMPORTANCE_NONE)return true
-        }
         val flags=PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val label=if(runCatching {
+            val auth=JSONObject(SijilRuntime.load(c)?:return@runCatching true).getJSONObject("auth")
+            PinStore(c).run("status",mapOf("user" to auth.getString("username")))==true
+        }.getOrDefault(true))"مكالمة جماعية واردة" else n.getString("title")
         fun screen(action:String)=PendingIntent.getActivity(c,id.hashCode(),
-            Intent(c,CallScreen::class.java).setAction(action).putExtra("meeting",id)
+            Intent(c,CallScreen::class.java).setAction(action).putExtra("meeting",id).putExtra("label",label)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),flags)
         val show=screen("show")
         val accept=screen("answer")
         val reject=PendingIntent.getBroadcast(c,id.hashCode(),Intent(c,DeclineCall::class.java)
             .putExtra("meeting",id),flags)
-        val title=n.getString("title")
+        val title=label
         val builder=if(Build.VERSION.SDK_INT>=26)Notification.Builder(c,channel)
             else Notification.Builder(c).setSound(uri,attrs).setPriority(Notification.PRIORITY_MAX)
         builder.setSmallIcon(SijilRuntime.statusIcon(c)).setCategory(Notification.CATEGORY_CALL)
@@ -139,7 +162,8 @@ class CallScreen:Activity(){
             this.text=text;textSize=size;gravity=Gravity.CENTER;setTextColor(Color.WHITE);setPadding(22,28,22,28)
         }
         root.addView(label("سِجلّ",20f))
-        root.addView(label("مكالمة جماعية واردة",28f))
+        val locked=getSystemService(KeyguardManager::class.java)?.isKeyguardLocked!=false
+        root.addView(label(if(locked)"مكالمة جماعية واردة" else intent.getStringExtra("label")?:"مكالمة جماعية واردة",28f))
         root.addView(label("الصوت فقط عند الرد",15f))
         val buttons=LinearLayout(this).apply {gravity=Gravity.CENTER;setPadding(24,100,24,28)}
         fun button(name:String,color:Int,click:()->Unit){

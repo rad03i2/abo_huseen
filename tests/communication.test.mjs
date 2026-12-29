@@ -165,7 +165,12 @@ test("private project chat, idempotent sending, unread counts and personal payme
    await op(maher,'chatCall',{mode:'leave',endpoint:guest.endpoint});
    assert.equal((await sync(manager,host.endpoint)).peers.length,1);
    await assert.rejects(sync(maher,guest.endpoint));
+   await op(manager,'chatCall',{mode:'sync',endpoint:host.endpoint,silence:{endpoint:third.endpoint,enabled:true}});
+   await op(taha,'chatCall',{mode:'leave',endpoint:third.endpoint});
+   const again=await join(taha);
+   assert.equal(again.self.silenced,true);
    await op(manager,'chatCall',{mode:'leave',endpoint:host.endpoint});
+   await assert.rejects(sync(taha,again.endpoint));
    await assert.rejects(sync(taha,third.endpoint));
    assert.equal((await op(taha,'comm')).callActive,false);
    assert.equal((await op(manager,'chatCall',{mode:'join',meeting:host.meeting})).ended,true);

@@ -22,12 +22,15 @@ keytool -genkeypair -alias probe -keystore test.p12 -storepass ephemeral -keypas
 "$tools/apksigner" sign --ks test.p12 --ks-pass pass:ephemeral --out probe.apk aligned.apk
 adb install probe.apk
 adb shell pm grant iq.sijil.callcheck android.permission.RECORD_AUDIO
+if [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 33 ]]; then
+  adb shell pm grant iq.sijil.callcheck android.permission.POST_NOTIFICATIONS
+fi
 adb logcat -c
 adb shell am start -n iq.sijil.callcheck/.Probe
 for n in {1..25}; do
   sleep 1
   adb logcat -d -s CallProbe:I > probe.log
-  if grep -F 'verified audio offer, restart and decoded levels' probe.log; then
+  if grep -F 'verified voice, video offer, restart, decoded levels and incoming call decline' probe.log; then
     adb uninstall iq.sijil.callcheck
     exit 0
   fi

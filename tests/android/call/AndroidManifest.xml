@@ -4,7 +4,12 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
+    <uses-permission android:name="android.permission.VIBRATE"/>
     <application android:allowBackup="false" android:label="Call check" android:extractNativeLibs="true">
+        <activity android:name="iq.sijil.common.CallScreen" android:exported="false"/>
+        <receiver android:name="iq.sijil.common.DeclineCall" android:exported="false"/>
         <activity android:name=".Probe" android:exported="true"/>
     </application>
 </manifest>

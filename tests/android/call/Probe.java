@@ -63,7 +63,45 @@ public final class Probe extends Activity {
             List peaks=(List)result.get("peaks");
             if(peaks.size()!=42 || ((Number)peaks.get(4)).doubleValue()>.2 ||
                ((Number)peaks.get(26)).doubleValue()<.4)throw new IllegalStateException("bad peaks");
-            Log.i("CallProbe","verified audio offer, restart and decoded levels");
+            handler.post(()->ring());
+
         }catch(Throwable t){Log.e("CallProbe","waveform failure",t);}
+    }
+
+    // Only in the disposable APK. No Firebase configuration, real account or network request.
+    private void ring() {
+        try {
+            getSharedPreferences("sijil_private",0).edit().putString("binding","test").commit();
+            Class<?> type=Class.forName("iq.sijil.common.CallAlerts");
+            org.json.JSONObject data=new org.json.JSONObject()
+                .put("meeting",UUID.randomUUID().toString()).put("project","test")
+                .put("staff",false).put("kind","call").put("remaining",25)
+                .put("title","Test").put("body","Test");
+            type.getMethod("show",android.content.Context.class,org.json.JSONObject.class)
+                .invoke(type.getField("INSTANCE").get(null),this,data);
+            handler.postDelayed(()->decline(),1200);
+        } catch(Throwable t){Log.e("CallProbe","ring failure",t);}
+    }
+    private void decline(){
+        try{
+            android.app.NotificationManager mgr=getSystemService(android.app.NotificationManager.class);
+            for(android.service.notification.StatusBarNotification item:mgr.getActiveNotifications()){
+                android.app.Notification n=item.getNotification();
+                if(!android.app.Notification.CATEGORY_CALL.equals(n.category))continue;
+                boolean styled=android.os.Build.VERSION.SDK_INT>=31 && n.extras.getString(android.app.Notification.EXTRA_TEMPLATE,"").endsWith("CallStyle");
+                if(n.contentIntent==null || n.deleteIntent==null || (!styled && (n.actions==null || n.actions.length<2)))
+                    throw new IllegalStateException("missing incoming call actions");
+                if(mgr.getNotificationChannel(n.getChannelId()).getSound()==null)
+                    throw new IllegalStateException("no ringtone");
+                n.deleteIntent.send();
+                handler.postDelayed(()->{
+                    if(getSharedPreferences("sijil_private",0).contains("ring_meeting")||
+                       mgr.getActiveNotifications().length!=0)Log.e("CallProbe","decline failed");
+                    else Log.i("CallProbe","verified voice, video offer, restart, decoded levels and incoming call decline");
+                },1300);
+                return;
+            }
+            throw new IllegalStateException("missing call notification");
+        }catch(Throwable t){Log.e("CallProbe","notification failure",t);}
     }
 }

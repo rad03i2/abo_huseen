@@ -10,7 +10,7 @@ alter table sijil.inbox add column meeting uuid, add column staff boolean not nu
 create index inbox_meeting on sijil.inbox(meeting) where meeting is not null;
 create table sijil.room_state (
  org uuid not null, project uuid not null, staff boolean not null, account uuid not null,
- quiet boolean not null default false, typing_until timestamptz,
+ quiet boolean not null default false, typing_until timestamptz, muted_meeting uuid,
  primary key(org,project,staff,account),
  foreign key(org,project) references sijil.projects(org,id) on delete cascade,
  foreign key(org,account) references sijil.memberships(org,uid) on delete cascade
