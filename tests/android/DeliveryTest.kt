@@ -46,7 +46,7 @@ fun main() {
     Phone().apply {
         lookup = { error("timeout") }
         receive(data,true)
-        check(transient==1)
+        check(transient==1 && events==listOf("fetch") && recent.isEmpty())
         lookup = { Details("verified","call") }
         receive(data,true)
         receive(data,true)
@@ -79,17 +79,17 @@ fun main() {
         lookup = { expired() }
         rotate = { null }
         receive(data, true)
-        check(events == listOf("fetch", "renew", "alert 10005"))
+        check(events == listOf("fetch", "renew") && recent.isEmpty() && transient==1)
     }
     Phone().apply {
         lookup = { expired() }
         receive(data, true)
-        check(events == listOf("fetch", "renew", "fetch", "alert 10005"))
+        check(events == listOf("fetch", "renew", "fetch") && recent.isEmpty() && transient==1)
     }
     Phone().apply {
         lookup = { error("offline") }
         receive(data, true)
-        check(events == listOf("fetch", "alert 10005"))
+        check(events == listOf("fetch") && recent.isEmpty() && transient==1)
     }
     Phone().apply {
         lookup = { null }

@@ -77,8 +77,9 @@ internal abstract class NoticeDelivery(private val lock: Any) {
                 fetch(saved, binding, seq)
             } ?: return // Read, inaccessible or no longer addressed to this device.
         } catch (_: Exception) {
-            transientFailure()
-            null // No authenticated text available. Only a generic alert is safe.
+            // A data-only invitation must remain eligible for a verified retry.
+            // Never consume its sequence with a generic placeholder.
+            return transientFailure()
         }
         synchronized(lock) {
             if (sessionFor(binding) != saved) return transientFailure()
