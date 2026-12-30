@@ -6,9 +6,10 @@ class _VoiceRoom extends StatefulWidget {
     this.site,
     this.staff, {
     this.meeting,
+    this.direct,
     this.incoming = false,
   });
-  final String? meeting;
+  final String? meeting, direct;
   final bool incoming;
   final Session s;
   final String site;
@@ -38,7 +39,8 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
     confirming = true;
     try {
       if (!ended &&
-          (manager || me?['host'] == true) &&
+          (widget.direct == null && manager ||
+              widget.direct == null && me?['host'] == true) &&
           !await confirm(
             context,
             'إنهاء المكالمة للجميع؟',
@@ -68,9 +70,14 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
       (widget.incoming || s.project['id'] == widget.site);
   Future<RowData> api(String mode, [RowData data = const {}]) => s.call({
     'project': widget.site,
-    'action': widget.staff ? 'staffCall' : 'chatCall',
+    'action': widget.direct != null
+        ? 'directCall'
+        : widget.staff
+        ? 'staffCall'
+        : 'chatCall',
     'args': {
       'mode': mode,
+      if (widget.direct != null) 'direct': widget.direct,
       'endpoint': endpoint,
       if (widget.meeting != null) 'meeting': widget.meeting,
       ...data,
@@ -109,8 +116,9 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
     if (camera) await toggleVideo();
     if (!current || camera || chatRoute != null) return;
     final route = MaterialPageRoute<void>(
-      builder: (_) =>
-          _Communication(s, true, widget.site, widget.staff, inMeeting: true),
+      builder: (_) => widget.direct != null
+          ? _PrivateChat(s, widget.site, widget.direct!, inMeeting: true)
+          : _Communication(s, true, widget.site, widget.staff, inMeeting: true),
     );
     chatRoute = route;
     try {
@@ -129,6 +137,7 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  bool endedByServer = false;
   void release() {
     if (ended) return;
     ended = true;
@@ -136,13 +145,19 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
     clock?.cancel();
     meterClock?.cancel();
     unawaited(runtime.invokeMethod<void>('callEnd').catchError((_) {}));
-    if (endpoint != null && connected > 0) s.effect('leave');
+    if (me != null)
+      s.effect(
+        widget.direct != null || manager || me?['host'] == true || endedByServer
+            ? 'ended'
+            : 'leave',
+      );
     if (endpoint != null && s.active && s.generation == epoch)
       unawaited(api('leave').then<void>((_) {}).catchError((_) {}));
   }
 
   void end(String msg) {
     if (ended) return;
+    endedByServer = true;
     release();
     final route = chatRoute;
     if (route != null && route.isActive) {
@@ -254,20 +269,21 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
     for (final m in group) {
       if (m['photo'] is String) photos[m['endpoint']] = m['photo'];
     }
-    final r = await runtime.invokeMapMethod<String, dynamic>('callSync', reply);
+    final r = await runtime.invokeMapMethod<String, dynamic>('callSync', {
+      ...reply,
+      'direct': widget.direct != null,
+    });
     if (!current) return;
     for (final msg in rows(reply['incoming'])) {
       through = msg['seq'];
     }
     setState(() {
       packets = r!['packets'];
-      if (connected == 0 && r['connected'] > 0 && retries == 0)
-        s.effect('join');
       connected = r['connected'];
       retries = 0;
       peers = rows(reply['peers']);
       status = peers.isEmpty
-          ? 'بانتظار انضمام الآخرين'
+          ? (widget.direct == null ? 'بانتظار انضمام الآخرين' : 'بانتظار الرد…')
           : connected == 0
           ? 'جارٍ ربط الصوت…'
           : 'متصل صوتيًا مع $connected من ${peers.length}';
@@ -501,7 +517,7 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final people = [if (me != null) me!, ...peers];
     final ready = !ended && me != null;
-    final host = manager || me?['host'] == true;
+    final host = widget.direct == null && (manager || me?['host'] == true);
     if (pinned != null)
       people.sort(
         (a, b) => a['endpoint'] == pinned
@@ -522,7 +538,12 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
             children: [
               const SizedBox(height: 18),
               Text(
-                widget.staff ? 'اجتماع المشرفين' : name ?? 'اجتماع المشروع',
+                widget.staff
+                    ? 'اجتماع المشرفين'
+                    : name ??
+                          (widget.direct != null
+                              ? 'مكالمة خاصة'
+                              : 'اجتماع المشروع'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: font(20, FontWeight.w700, Colors.white),

@@ -16,7 +16,7 @@ export async function deviceAction(sql, user, sessionId, action, args) {
       cleanId(args.binding) && Number.isSafeInteger(args.seq) && args.seq > 0,
     );
     const [notice] = await sql`
-      select i.title,i.body,i.kind,i.meeting,i.project,i.staff,i.chat_seq::float8 as "chatSeq",
+      select i.title,i.body,i.kind,i.direct_id as direct,i.meeting,i.project,i.staff,i.chat_seq::float8 as "chatSeq",
         greatest(0,ceil(extract(epoch from i.created+interval '40 seconds'-now())))::int as remaining
       from sijil.inbox i
       join sijil.push_devices d on i.recipient=d.recipient
@@ -24,6 +24,15 @@ export async function deviceAction(sql, user, sessionId, action, args) {
       where d.binding=${args.binding} and d.session_id=${sessionId} and i.recipient=${user.uid}
         and i.org=${user.org} and i.seq=${args.seq} and i.read_at is null
         and (not i.staff or m.worker is null)
+        and (i.direct_id is null or (${args.privateCapable===true} and exists (
+          select from sijil.direct_threads t join sijil.memberships a on a.org=t.org and a.uid=t.admin_id
+          join sijil.memberships w on w.org=t.org and w.uid=t.member_id
+          join sijil.assignments x on x.org=t.org and x.project=t.project and x.worker=w.worker
+          join sijil.workers b on b.org=t.org and b.id=w.worker
+          where t.id=i.direct_id and t.org=i.org and t.project=i.project and i.recipient in (t.admin_id,t.member_id)
+          and not a.disabled and not w.disabled and a.worker is null and coalesce(b.body->>'archived','false')<>'true'
+          and not (a.security_state ? 'activation' or w.security_state ? 'activation')
+          and (not (a.security_state ? 'supervisor') or (a.security_state->'sites') ? t.project::text))))
         and (i.kind not in ('chat','call') or exists(select from sijil.projects p where p.org=i.org and p.id=i.project and coalesce(p.body->>'archived','false')<>'true'))
         and (i.kind<>'call' or (i.created>now()-interval '40 seconds' and exists (
           select from sijil.voice_members v where v.meeting=i.meeting and v.host and v.updated>now()-interval '35 seconds')))

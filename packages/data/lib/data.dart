@@ -107,7 +107,11 @@ class Session extends ChangeNotifier {
     final cmd = <String, dynamic>{
       'action': action,
       'project': id,
-      'args': {...args, 'splitInbox': true},
+      'args': {
+        ...args,
+        'splitInbox': true,
+        if (action == 'comm') 'privateCapable': true,
+      },
     };
     RowData result;
     try {
@@ -165,6 +169,7 @@ class Session extends ChangeNotifier {
         final modified =
             communication['unread'] != result['unread'] ||
             communication['chatUnread'] != result['chatUnread'] ||
+            communication['directUnread'] != result['directUnread'] ||
             rows(communication['messages']).firstOrNull?['seq'] !=
                 rows(result['messages']).firstOrNull?['seq'] ||
             rows(communication['notices']).firstOrNull?['seq'] !=

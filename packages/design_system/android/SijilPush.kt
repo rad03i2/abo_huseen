@@ -220,7 +220,7 @@ internal object SijilPush {
         val binding=p.getString("binding",null)?:return
         val seq=p.getLong("ring_seq",0)
         if(seq<=0||!CallAlerts.current(c,id))return
-        val res=call(saved,"pushNotice",JSONObject().put("seq",seq).put("binding",binding),true)
+        val res=call(saved,"pushNotice",JSONObject().put("privateCapable",true).put("seq",seq).put("binding",binding),true)
         synchronized(SijilRuntime){
             if(res.has("notice") && res.isNull("notice") && SijilRuntime.load(c)==saved &&
                 p.getString("binding",null)==binding && CallAlerts.current(c,id)) CallAlerts.dismiss(c,id)
@@ -258,14 +258,14 @@ internal object SijilPush {
             override fun renew(saved: String) = renewSnapshot(c, saved)
             override fun saveSession(value: String) = SijilRuntime.save(c, value)
             override fun fetch(saved: String, binding: String, seq: Long): Details? {
-                val args = JSONObject().put("binding", binding).put("seq", seq).put("roomContext",true)
+                val args = JSONObject().put("binding", binding).put("seq", seq).put("roomContext",true).put("privateCapable",true)
                 val response = call(saved, "pushNotice", args, true)
                 if (response.optString("error").startsWith("انتهت الجلسة")) throw Expired()
                 check(!response.has("error") && response.has("notice"))
                 if (response.isNull("notice")) return null
                 val notice = response.getJSONObject("notice")
                 if(!notice.isNull("meeting") && notice.optString("kind") in setOf("call","callEnd"))incoming=notice.put("seq",seq)
-                return Details(notice.getString("title"), notice.getString("body"),if(notice.optString("kind")=="chat")notice.optString("project")+":"+notice.optBoolean("staff") else "",notice.optLong("chatSeq"))
+                return Details(notice.getString("title"), notice.getString("body"),if(notice.optString("kind")=="chat")notice.optString("project")+":"+(if(!notice.isNull("direct"))"dm-"+notice.getString("direct") else notice.optBoolean("staff").toString()) else "",notice.optLong("chatSeq"))
             }
             override fun isActive(id: Int) = manager.activeNotifications.any { it.id == id && it.tag == null }
             override fun replace(id: Int, details: Details) {

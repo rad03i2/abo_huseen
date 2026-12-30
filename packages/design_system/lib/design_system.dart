@@ -25,6 +25,7 @@ part 'receipts.dart';
 part 'accounts.dart';
 part 'app_lock.dart';
 part 'voice_room.dart';
+part 'direct.dart';
 part 'invitations.dart';
 
 const bg = Color(0xfff4f7f8),
@@ -818,31 +819,50 @@ Widget header(
       children: [
         Expanded(child: title('هلا، ${s.data["display"] ?? name}')),
         countButton(
+          'الإشعارات',
+          Icons.notifications_none_rounded,
+          s.unread,
+          () => openCommunication(c, s, false),
+        ),
+        countButton(
           'المحادثة الجماعية',
           Icons.send_rounded,
           s.chatUnread,
           () => openCommunication(c, s, true),
         ),
         countButton(
-          'الإشعارات',
-          Icons.notifications_none_rounded,
-          s.unread,
-          () => openCommunication(c, s, false),
+          s.manager ? 'رسائل العمال' : 'رسائل الإدارة',
+          Icons.mark_chat_unread_outlined,
+          (s.communication['directUnread'] as num?)?.toInt() ?? 0,
+          () => openDirectInbox(c, s),
         ),
-        iconButton(
-          s.hidden ? 'إظهار المبالغ' : 'إخفاء المبالغ',
-          s.hidden
-              ? FluentIcons.eye_off_24_regular
-              : FluentIcons.eye_24_regular,
-          s.toggle,
-        ),
+        if (s.manager)
+          iconButton(
+            s.hidden ? 'إظهار المبالغ' : 'إخفاء المبالغ',
+            s.hidden
+                ? FluentIcons.eye_off_24_regular
+                : FluentIcons.eye_24_regular,
+            s.toggle,
+          ),
       ],
     ),
     pair(
       !s.manager
           ? Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
-              child: sub(s.project['name'], teal),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(child: sub(s.project['name'], teal)),
+                  iconButton(
+                    s.hidden ? 'إظهار المبالغ' : 'إخفاء المبالغ',
+                    s.hidden
+                        ? FluentIcons.eye_off_24_regular
+                        : FluentIcons.eye_24_regular,
+                    s.toggle,
+                  ),
+                ],
+              ),
             )
           : InkWell(
               enableFeedback: false,

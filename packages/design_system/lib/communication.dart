@@ -1,5 +1,10 @@
 part of 'design_system.dart';
 
+const _sendUp = RotatedBox(
+  quarterTurns: 3,
+  child: Icon(Icons.send_rounded, textDirection: TextDirection.ltr),
+);
+
 Widget countButton(String label, IconData icon, int count, VoidCallback run) =>
     Semantics(
       label: '$label، $count غير مقروء',
@@ -8,14 +13,7 @@ Widget countButton(String label, IconData icon, int count, VoidCallback run) =>
         clipBehavior: Clip.none,
         children: [
           if (icon == Icons.send_rounded)
-            IconButton(
-              tooltip: label,
-              onPressed: clicked(run),
-              icon: const Icon(
-                Icons.send_rounded,
-                textDirection: TextDirection.ltr,
-              ),
-            )
+            IconButton(tooltip: label, onPressed: clicked(run), icon: _sendUp)
           else
             iconButton(label, icon, run),
           if (count > 0)
@@ -1527,7 +1525,7 @@ class _CommunicationState extends State<_Communication>
                               strokeWidth: 2,
                             ),
                           )
-                        : const Icon(Icons.send_rounded),
+                        : _sendUp,
                   ),
               ],
             ),

@@ -115,7 +115,7 @@ internal object CallAlerts {
         if(!SijilPush.enabled(c) || p.getLong("ring_until",0)<=System.currentTimeMillis() ||
             session(c)==null || p.getString("ring_binding",null)!=session(c) ||
             JSONObject(SijilRuntime.load(c)?:return null).getJSONObject("auth").optString("username")!=user)return null
-        return mapOf("meeting" to id,"project" to (p.getString("ring_project",null)?:return null),
+        return mapOf("direct" to p.getString("ring_direct",null).orEmpty(),"meeting" to id,"project" to (p.getString("ring_project",null)?:return null),
             "staff" to p.getBoolean("ring_staff",false))
     }
 
@@ -124,6 +124,8 @@ internal object CallAlerts {
         val id=n.getString("meeting")
         val project=n.getString("project")
         val staff=n.getBoolean("staff")
+        val direct=if(n.isNull("direct"))null else n.getString("direct")
+        val target=if(direct!=null)"$project:dm-$direct" else "$project:$staff"
         val p=prefs(c)
         if(n.getString("kind")=="callEnd"){
             remember(c,id)
@@ -134,9 +136,9 @@ internal object CallAlerts {
         }
         val seconds=n.optInt("remaining").coerceIn(0,40)
         if(p.getString("answered_calls","").orEmpty().split(',').contains(id)||current(c,id))return true
-        if(SijilRuntime.visible && room=="$project:$staff"){remember(c,id);return true}
+        if(SijilRuntime.visible && room==target){remember(c,id);return true}
         if(!p.getBoolean("ring_allowed",true)||!SijilPush.enabled(c))return true
-        if(busy || seconds==0 || p.getString("ended_call",null)==id || (SijilRuntime.visible && room=="$project:$staff"))return true
+        if(busy || seconds==0 || p.getString("ended_call",null)==id || (SijilRuntime.visible && room==target))return true
         val manager=c.getSystemService(NotificationManager::class.java)?:return false
         setup(manager)
         if(Build.VERSION.SDK_INT>=26 && manager.getNotificationChannel(channel)?.importance==NotificationManager.IMPORTANCE_NONE)return true
@@ -189,12 +191,12 @@ internal object CallAlerts {
         val token=session(c)?:java.util.UUID.randomUUID().toString()
         p.edit().putString(ringing,id).putString("ring_session",token).putString("ring_binding",token)
             .putLong("ring_seq",n.optLong("seq"))
-            .putString("ring_project",project).putBoolean("ring_staff",staff)
+            .putString("ring_direct",direct).putString("ring_project",project).putBoolean("ring_staff",staff)
             .remove("answered").putLong("ring_until",System.currentTimeMillis()+seconds*1000L).commit()
         val host=foreground.get()
         val here=host!=null && SijilRuntime.visible && !host.isFinishing && c.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked==false
         if(here)host?.runOnUiThread {
-            if(SijilRuntime.visible && current(c,id)&&!busy && room!="$project:$staff")
+            if(SijilRuntime.visible && current(c,id)&&!busy && room!=target)
                 runCatching { host.startActivity(Intent(host,CallScreen::class.java).setAction("show")
                     .putExtra("meeting",id).putExtra("label",label)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) }
@@ -269,7 +271,7 @@ class CallScreen:Activity(){
         }
         root.addView(badge,LinearLayout.LayoutParams(diameter,diameter))
         val locked=getSystemService(KeyguardManager::class.java)?.isKeyguardLocked!=false
-        root.addView(label(if(locked)"مكالمة جماعية واردة" else intent.getStringExtra("label")?:"مكالمة جماعية واردة",28f))
+        root.addView(label(if(locked)"مكالمة واردة من سِجلّ" else intent.getStringExtra("label")?:"مكالمة واردة من سِجلّ",28f))
         root.addView(label("الصوت فقط عند الرد",15f))
         space()
         val buttons=LinearLayout(this).apply {gravity=Gravity.CENTER;setPadding(12,16,12,28)}

@@ -173,6 +173,7 @@ class _GateState extends State<_Gate> with WidgetsBindingObserver {
               answer['project'],
               answer['staff'],
               meeting: answer['meeting'],
+              direct: (answer['direct'] ?? '') == '' ? null : answer['direct'],
               incoming: true,
             ),
           ),
@@ -203,6 +204,7 @@ class _GateState extends State<_Gate> with WidgetsBindingObserver {
     if (!safe() || route == null) return;
     final project = route['project'] as String;
     final staff = route['staff'] == true;
+    final direct = route['direct'] as String? ?? '';
     try {
       final access = await s.call({
         'project': project,
@@ -214,7 +216,7 @@ class _GateState extends State<_Gate> with WidgetsBindingObserver {
       if (s.project['id'] != project) {
         if (!await confirm(
               nav.overlay!.context,
-              'فتح مجموعة أخرى؟',
+              'تبديل المشروع؟',
               'تحتاج هذه الرسالة إلى تبديل المشروع. سيبقى مشروعك الحالي محفوظاً.',
               ok: 'تبديل',
             ) ||
@@ -226,8 +228,9 @@ class _GateState extends State<_Gate> with WidgetsBindingObserver {
       unawaited(
         nav.push<void>(
           MaterialPageRoute(
-            builder: (_) =>
-                _Communication(s, true, project, staff, notice: route['seq']),
+            builder: (_) => direct.isNotEmpty
+                ? _PrivateChat(s, project, direct)
+                : _Communication(s, true, project, staff, notice: route['seq']),
           ),
         ),
       );

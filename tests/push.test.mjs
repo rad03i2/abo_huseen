@@ -112,7 +112,7 @@ test("two-way chat previews, transactional delivery, account isolation, rotation
       "20261220000003_communication",
       "20261223172927_fcm_outbox",
       "20261228000001_chat_access",
-      "20261229000001_call_grants","20261229000002_meetings","20261230000001_group_tools",
+      "20261229000001_call_grants","20261229000002_meetings","20261230000001_group_tools","20261230000002_private",
     ])
       await db.exec(
         await readFile("supabase/migrations/" + name + ".sql", "utf8"),
@@ -217,6 +217,35 @@ test("two-way chat previews, transactional delivery, account isolation, rotation
     const stop=await deviceAction(sql,alice,sa,'pushNotice',{binding,seq:Number(calls[1].data.seq)});
     assert.equal(stop.notice.kind,'callEnd');
     assert.equal(stop.notice.meeting,meeting.meeting);
+    const {direct}=await communicate(sql,bob,{action:"directOpen",project,args:{worker}});
+    await communicate(sql,bob,{action:"directSend",project,args:{direct,key:id(),message:"رسالة فردية"}});
+    const privateEvents=[];
+    const flushPrivate=async()=>dispatch(sql,async({message})=>{privateEvents.push(message);return "sent";});
+    await flushPrivate();
+    assert.equal(privateEvents.length,1);
+    assert(!JSON.stringify(privateEvents).includes(direct));
+    assert(!JSON.stringify(privateEvents).includes("رسالة فردية"));
+    const privateArgs={binding,roomContext:true,seq:Number(privateEvents[0].data.seq)};
+    assert.equal((await deviceAction(sql,alice,sa,"pushNotice",privateArgs)).notice,null);
+    privateArgs.privateCapable=true;
+    const one=await deviceAction(sql,alice,sa,"pushNotice",privateArgs);
+    assert.equal(one.notice.direct,direct);
+    assert.equal(one.notice.body,"رسالة فردية");
+    await sql`update sijil.memberships set disabled=true where uid=${bob.uid}`;
+    assert.equal((await deviceAction(sql,alice,sa,"pushNotice",privateArgs)).notice,null);
+    await sql`update sijil.memberships set disabled=false where uid=${bob.uid}`;
+    await register(bob, sb, id());
+    const dcall=await communicate(sql,bob,{action:"directCall",project,args:{mode:"start",key:id(),direct}});
+    await flushPrivate();
+    assert.equal(privateEvents.length,2);
+    assert.equal(privateEvents[1].android.ttl,"40s");
+    const incomingPrivate={...privateArgs,seq:Number(privateEvents[1].data.seq)};
+    const directRing=await deviceAction(sql,alice,sa,"pushNotice",incomingPrivate);
+    assert.equal(directRing.notice.meeting,dcall.meeting);
+    assert.equal(directRing.notice.direct,direct);
+    await communicate(sql,bob,{action:"directCall",project,args:{direct,mode:"leave",endpoint:dcall.endpoint}});
+    await flushPrivate();
+    assert.equal((await deviceAction(sql,alice,sa,"pushNotice",incomingPrivate)).notice,null);
     await db.exec("begin");
     await add(alice);
     await db.exec("rollback");

@@ -16,7 +16,7 @@ test("private project chat, idempotent sending, unread counts and personal payme
  };
  try{
    await db.exec("create role anon;create role authenticated;create schema auth;create table auth.users(id uuid primary key);create function auth.uid() returns uuid language sql as $$select null::uuid$$;create function auth.jwt() returns jsonb language sql as $$select '{}'::jsonb$$;");
-   for(const file of ["20261201000000_sijil.sql","20261201000001_changes.sql","20261220000003_communication.sql","20261228000001_chat_access.sql","20261229000001_call_grants.sql","20261229000002_meetings.sql","20261230000001_group_tools.sql"])await db.exec(await readFile("supabase/migrations/"+file,"utf8"));
+   for(const file of ["20261201000000_sijil.sql","20261201000001_changes.sql","20261220000003_communication.sql","20261228000001_chat_access.sql","20261229000001_call_grants.sql","20261229000002_meetings.sql","20261230000001_group_tools.sql","20261230000002_private.sql"])await db.exec(await readFile("supabase/migrations/"+file,"utf8"));
    const org=id(),p=id(),w1=id(),w2=id(),m=id(),u1=id(),u2=id(),other=id(),otherOrg=id();
    await sql`insert into sijil.organizations values(${org},'test'),(${otherOrg},'other')`;
    await sql`insert into sijil.projects values(${org},${p},${JSON.stringify({name:"مجمع",owner:"أبو حسين",currency:"د.ع"})}::text::jsonb)`;
@@ -234,6 +234,57 @@ test("private project chat, idempotent sending, unread counts and personal payme
    await sql`update sijil.room_state set quiet_until=now()-interval '1 minute' where account=${u1}`;
    assert.equal((await op(maher,"comm")).quiet,false);
    await op(manager,'chatCall',{mode:'leave',endpoint:next.endpoint});
+   // The private transcript and call never use the group message table.
+   const privateRoom=await op(manager,"directOpen",{worker:w1});
+   const direct=privateRoom.direct;
+   assert.ok(direct);
+   assert.equal((await op(maher,"directList")).threads.length,0);
+   await assert.rejects(op(maher,"directOpen",{worker:w2}));
+   await assert.rejects(op(maher,"directSend",{direct,message:"قبل الدعوة",key:id()}));
+   const dm={direct,key:id(),message:"خاص جداً"};
+   const baseline=await op(maher,"comm",{splitInbox:true});
+   await op(manager,"directSend",dm);
+   await op(manager,"directSend",dm);
+   await assert.rejects(op(manager,"directSend",{...dm,message:"مفتاح مكرر"}));
+   const priv=await op(maher,"directMessages",{direct});
+   assert.equal(priv.messages.length,1);
+   assert.equal(priv.messages[0].message,dm.message);
+   assert.equal((await op(maher,"directList")).threads[0].unread,1);
+   for(const outsider of [taha,leadUser]){
+     await assert.rejects(op(outsider,"directMessages",{direct}));
+     await assert.rejects(op(outsider,"directSend",dm));
+   }
+   const after=await op(maher,"comm",{splitInbox:true});
+   assert.equal(after.directUnread,1);
+   assert.equal(after.chatUnread,baseline.chatUnread);
+   assert.ok(!JSON.stringify(after).includes(dm.message));
+   await op(maher,"directMessages",{direct,through:priv.messages[0].seq});
+   assert.equal((await op(maher,"directList")).threads[0].unread,0);
+   await op(maher,"directSend",{...dm,key:id(),message:"وصلت"});
+   assert.equal((await op(manager,"directMessages",{direct})).messages.length,2);
+   const second=(await op(leadUser,"directOpen",{worker:w1})).direct;
+   assert.notEqual(direct,second);
+   await assert.rejects(op(maher,"directCall",{direct,mode:"start",key:id()}));
+   const launchDM={direct,mode:"start",key:id()};
+   const hostDM=await op(manager,"directCall",launchDM);
+   assert.equal((await op(manager,"directCall",launchDM)).endpoint,hostDM.endpoint);
+   const inviteDM={direct,mode:"join",meeting:hostDM.meeting,key:id()};
+   await assert.rejects(op(taha,"directCall",inviteDM));
+   await assert.rejects(op(leadUser,"directCall",inviteDM));
+   assert.equal((await op(maher,"chatCall",inviteDM)).ended,true);
+   assert.equal((await op(maher,"comm")).callActive,false);
+   assert.equal((await op(maher,"comm",{splitInbox:true,privateCapable:true})).rings[0].direct,direct);
+   assert.equal((await op(taha,"comm",{splitInbox:true,privateCapable:true})).rings.length,0);
+   const guestDM=await op(maher,"directCall",inviteDM);
+   assert.equal(guestDM.peers.length,1);
+   assert.equal(guestDM.peers[0].endpoint,hostDM.endpoint);
+   await op(maher,"directCall",{direct,mode:"leave",endpoint:guestDM.endpoint});
+   assert.equal((await op(manager,"directCall",{direct,mode:"inspect",meeting:hostDM.meeting})).ended,true);
+   assert.equal((await op(manager,"directCall",launchDM)).ended,true);
+   const leadDM=await op(leadUser,"directCall",{direct:second,mode:"start",key:id()});
+   await op(leadUser,"directCall",{direct:second,mode:"leave",endpoint:leadDM.endpoint});
+   assert.equal((await op(maher,"directList")).threads.length,2);
+   console.log("Private messages, distinct supervisors, read receipts and two-party calls verified");
    const startTime=performance.now();
    for(let n=0;n<20;n++){
      const launch={mode:"start",key:id()};

@@ -536,6 +536,7 @@ Future<void> roomPreferences(BuildContext context, String room) async {
       'reaction': 'تفاعل',
       'join': 'انضمام',
       'leave': 'مغادرة',
+      'ended': 'إنهاء المكالمة',
       'incoming_call': 'رنين',
     };
     await showModalBottomSheet<void>(
@@ -662,6 +663,16 @@ Future<void> roomPreferences(BuildContext context, String room) async {
                     onChanged: (v) => shift('preview', v),
                   ),
                 ],
+                strong('أصوات المكالمة'),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('نطق اسم المنضم'),
+                  subtitle: const Text(
+                    'يُقرأ الاسم الكامل بصوت عربي مثبت على جهازك. إذا لم يتوفر، تسمع نغمة الانضمام.',
+                  ),
+                  value: data['announce'] != false,
+                  onChanged: (value) => shift('announce', value),
+                ),
                 strong('مؤثرات المجموعات على الهاتف'),
                 Wrap(
                   spacing: 6,

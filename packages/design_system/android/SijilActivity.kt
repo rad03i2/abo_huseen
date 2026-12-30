@@ -50,6 +50,7 @@ open class SijilActivity : FlutterActivity() {
     }
     private fun progress(phase:String,done:Long,total:Long){runOnUiThread{progressChannel?.invokeMethod("progress",mapOf("phase" to phase,"done" to done,"total" to total))}}
     private var update:Update?=null
+    private val cues by lazy { MeetingCues(applicationContext) }
     private val callAudio by lazy { GroupAudio(this) }
     private val conversation by lazy { ConversationTools(this) }
     private val gate by lazy { DeviceLock(this) }
@@ -244,6 +245,7 @@ open class SijilActivity : FlutterActivity() {
     }
     private fun endMeeting() {
         if (!CallAlerts.busy) return
+        cues.close()
         CallAlerts.busy=false
         try { callAudio.close() } finally { MeetingService.end(this) }
     }
@@ -463,6 +465,7 @@ open class SijilActivity : FlutterActivity() {
                   conversation.close()
                   try { val data=call.arguments as Map<*,*>
                       MeetingService.begin(this) {
+                          cues.close()
                           CallAlerts.busy=false
                           callAudio.close()
                       }
@@ -478,7 +481,19 @@ open class SijilActivity : FlutterActivity() {
               "camera"->{callAudio.camera(call.arguments==true);result.success(null)}
               "meters"->result.success(callAudio.meters())
               "callControl"->{callAudio.controls(call.argument<Boolean>("mute")!!,call.argument<Boolean>("speaker")!!);result.success(null)}
-              "callSync"->{MeetingService.heartbeat();result.success(callAudio.exchange(call.arguments as Map<*,*>))}
+              "callSync"->{
+                  MeetingService.heartbeat()
+                  val data=call.arguments as Map<*,*>
+                  val exchange=callAudio.exchange(data)
+                  if(CallAlerts.busy)runCatching{cues.sync(data)}
+                  result.success(exchange)
+              }
+              "phoneDial"->{
+                  val number=call.arguments as String
+                  require(number.matches(Regex("[+]?[0-9]{3,18}")))
+                  startActivity(Intent(Intent.ACTION_DIAL,Uri.fromParts("tel",number,null)))
+                  result.success(null)
+              }
               "callEnd"->{endMeeting();result.success(null)}
               "voiceAmplitude"->result.success(conversation.amplitude())
               "recordVoice"->conversation.request(836,result)
@@ -545,6 +560,8 @@ open class SijilActivity : FlutterActivity() {
                   val room=call.argument<String>("room").orEmpty()
                   val ed=p.edit()
                   call.argument<String>("profile")?.let{ed.putString("room_sound",it)}
+                  call.argument<Boolean>("announce")?.let {ed.putBoolean("announce_join",it)}
+                  if(call.argument<Boolean>("announce")==false || call.argument<String>("profile")=="off")cues.silence()
                   call.argument<Boolean>("ring")?.let{ed.putBoolean("ring_allowed",it)}
                   call.argument<Boolean>("night")?.let{ed.putBoolean("night_$room",it)}
                   call.argument<Boolean>("preview")?.let{ed.putBoolean("preview_$room",it)}
@@ -553,7 +570,7 @@ open class SijilActivity : FlutterActivity() {
                      ed.putLong("until_$room",if(it=="hour")System.currentTimeMillis()+3600000 else 0)
                   }
                   ed.apply()
-                  result.success(CallAlerts.status(app)+mapOf("ring" to p.getBoolean("ring_allowed",true),
+                  result.success(CallAlerts.status(app)+mapOf("announce" to p.getBoolean("announce_join",true),"ring" to p.getBoolean("ring_allowed",true),
                     "night" to p.getBoolean("night_$room",false),"preview" to p.getBoolean("preview_$room",false),
                     "mode" to (if(p.getLong("until_$room",0)>System.currentTimeMillis())"hour" else p.getString("notices_$room","all"))))
               }

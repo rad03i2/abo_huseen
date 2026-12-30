@@ -7,36 +7,44 @@ import android.net.Uri
 import android.os.Build
 
 internal object RoomSound {
-    val events=setOf("message","sent","mention","in_chat","reaction","leave","join","incoming_call")
+    val events=setOf("message","sent","mention","in_chat","reaction","leave","join","ended","incoming_call")
     private var player:MediaPlayer?=null
     @Volatile var recording=false
     fun prefs(c:Context)=c.getSharedPreferences("sijil_private",0)
     fun profile(c:Context)=prefs(c).getString("room_sound","current")?:"current"
     fun uri(c:Context,event:String)=Uri.parse("android.resource://${c.packageName}/raw/sijil_$event")
     @Synchronized fun stop(){runCatching{player?.release()};player=null}
+    fun canSpeak(c:Context)=prefs(c).getBoolean("announce_join",true) && profile(c)!="off" &&
+        c.getSystemService(AudioManager::class.java)?.ringerMode==AudioManager.RINGER_MODE_NORMAL &&
+        c.getSystemService(NotificationManager::class.java)?.currentInterruptionFilter==NotificationManager.INTERRUPTION_FILTER_ALL
     @Synchronized fun play(c:Context,event:String,preview:Boolean=false){
         if(event=="stop"){stop();return}
         val profile=profile(c)
-        if(!SijilRuntime.visible || recording || event !in events ||
-          (!preview && (profile=="off"||CallAlerts.busy&&event!="join"||prefs(c).contains("ring_meeting"))))return
+        val meeting=event=="join" || event=="leave" || event=="ended"
+        if((!SijilRuntime.visible && !meeting) || recording || event !in events ||
+          (!preview && (profile=="off"||CallAlerts.busy&&!meeting||prefs(c).contains("ring_meeting"))))return
         val mgr=c.getSystemService(NotificationManager::class.java)?:return
         if(c.getSystemService(AudioManager::class.java)?.ringerMode!=AudioManager.RINGER_MODE_NORMAL ||
            mgr.currentInterruptionFilter!=NotificationManager.INTERRUPTION_FILTER_ALL)return
-        if(!preview&&profile=="current"){
+        if(!preview&&!meeting&&profile=="current"){
             if(event=="reaction"||event=="sent")ReactionPop.play(event=="sent")
             return
         }
         stop()
         runCatching {
-            val id=c.resources.getIdentifier("sijil_$event","raw",c.packageName)
+            val tone=if(event=="ended")"leave" else event
+            val id=c.resources.getIdentifier("sijil_$tone","raw",c.packageName)
             if(id==0)return
             val p=MediaPlayer()
             player=p
-            p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).build())
+            p.setAudioAttributes(AudioAttributes.Builder().setUsage(if(meeting && !preview)AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).build())
             c.resources.openRawResourceFd(id).use {p.setDataSource(it.fileDescriptor,it.startOffset,it.length)}
             val gain=if(!preview && profile=="soft")0.25f else 1f
             p.setVolume(gain,gain)
-            p.setOnPreparedListener{if(player===it && SijilRuntime.visible)it.start()}
+            p.setOnPreparedListener{if(player===it && (SijilRuntime.visible||meeting)) {
+                if(event=="ended")runCatching{it.playbackParams=PlaybackParams().setSpeed(0.64f).setPitch(0.68f)}
+                it.start()
+            }}
             p.setOnCompletionListener{if(player===it)stop()}
             p.setOnErrorListener{m,_,_->if(player===m)stop();true}
             p.prepareAsync()
@@ -68,7 +76,7 @@ internal object RoomSound {
         if(session.getJSONObject("auth").optString("username")!=user)return null
         val parts=route.split(':')
         if(parts.size!=4 || System.currentTimeMillis()-parts[3].toLong() !in 0L..86400000L)return null
-        return mapOf("project" to parts[0],"staff" to (parts[1]=="true"),"seq" to parts[2].toLong())
+        return mapOf("direct" to parts[1].removePrefix("dm-").takeIf{parts[1].startsWith("dm-")}.orEmpty(),"project" to parts[0],"staff" to (parts[1]=="true"),"seq" to parts[2].toLong())
     }
     @Synchronized fun chat(c:Context,id:Int,detail:Details):Boolean{
         val p=prefs(c)
@@ -105,7 +113,7 @@ internal object RoomSound {
         val b=if(Build.VERSION.SDK_INT>=26)Notification.Builder(c,channel) else Notification.Builder(c)
         val private= !p.getBoolean("preview_$key",false)||CallAlerts.isPrivate(c)
         val title=if(private)"رسالة في سِجلّ" else detail.title
-        val body=if(private)"افتح المجموعة للاطلاع عليها" else detail.body
+        val body=if(key.contains(":dm-"))"افتح المحادثة الخاصة للاطلاع عليها" else if(private)"افتح المجموعة للاطلاع عليها" else detail.body
         b.setSmallIcon(SijilRuntime.statusIcon(c)).setContentIntent(pending).setCategory(Notification.CATEGORY_MESSAGE)
             .setContentTitle(title).setContentText(body).setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE)
         if(!private && Build.VERSION.SDK_INT>=24)b.setStyle(Notification.MessagingStyle("أنت").addMessage(body,now,title))

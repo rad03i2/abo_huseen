@@ -189,6 +189,7 @@ public final class Probe extends Activity {
             org.json.JSONObject data=new org.json.JSONObject()
                 .put("meeting",UUID.randomUUID().toString()).put("project","test")
                 .put("staff",false).put("kind","call").put("remaining",25)
+                .put("direct","test-private-route")
                 .put("title","Test").put("body","Test");
             alerts.getMethod("show",android.content.Context.class,org.json.JSONObject.class)
                 .invoke(alerts.getField("INSTANCE").get(null),this,data);
@@ -204,6 +205,7 @@ public final class Probe extends Activity {
                 throw new IllegalStateException("background call actions or service teardown");
             if ((android.os.Build.VERSION.SDK_INT<34 || getSystemService(android.app.NotificationManager.class).canUseFullScreenIntent())
                 && f.fullScreenIntent==null) throw new IllegalStateException("full-screen intent missing");
+            if(!"test-private-route".equals(getSharedPreferences("sijil_private",0).getString("ring_direct",null)))throw new IllegalStateException("private call route missing");
             f.deleteIntent.send();
             Log.i("CallProbe","verified background voice service, teardown and incoming call actions");
             Log.i("CallProbe","verified voice, video offer, restart, decoded levels and incoming call decline");

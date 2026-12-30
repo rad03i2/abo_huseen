@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   inboxTests();
+  contactTests();
   for (final manager in [true, false]) {
     testWidgets(
       'local notification control for ${manager ? "manager" : "worker"}',
@@ -154,5 +155,143 @@ void inboxTests() {
         await t.pumpWidget(const SizedBox());
       },
     );
+  }
+}
+
+class _Contact implements Transport {
+  final calls = <RowData>[];
+  @override
+  Future<RowData> send(RowData q) async {
+    calls.add(q);
+    if (q['action'] == 'directOpen') return {'direct': 'abc'};
+    if (q['action'] == 'directList')
+      return {
+        'threads': [
+          {
+            'direct': 'abc',
+            'name': 'مشرف الموقع',
+            'role': 'مشرف',
+            'message': 'نص تجريبي',
+            'unread': 1,
+          },
+        ],
+      };
+    if (q['action'] == 'directCall') return {'ended': true};
+    if (q['action'] == 'comm') return {};
+    return {
+      'name': 'مشرف الموقع',
+      'messages': [
+        {'seq': 5, 'message': 'نص تجريبي', 'mine': false},
+      ],
+    };
+  }
+}
+
+void contactTests() {
+  for (final manager in [true, false]) {
+    testWidgets('Private path and vertical send icon for manager=$manager', (
+      t,
+    ) async {
+      if (demo) return;
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      t.view.physicalSize = const Size(338, 735);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      final api = _Contact();
+      final s = Session(manager, api: api)
+        ..auth = {'username': 'test'}
+        ..data = {
+          'today': '2026-12-30',
+          'project': {'id': 'p', 'name': 'المشروع'},
+        };
+      addTearDown(s.dispose);
+      final methods = <String>[];
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(runtime, (
+        c,
+      ) async {
+        if (c.method == 'phoneDial') expect(c.arguments, '+9647701234567');
+        methods.add(c.method);
+        return null;
+      });
+      addTearDown(
+        () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          runtime,
+          null,
+        ),
+      );
+      await t.pumpWidget(
+        MaterialApp(
+          home: Directionality(
+            textDirection: TextDirection.rtl,
+            child: Scaffold(
+              body: Builder(
+                builder: (c) => Column(
+                  children: [
+                    header(c, s, 'اختبار'),
+                    if (manager)
+                      WorkerContact(s, {
+                        'id': 'w',
+                        'name': 'عامل',
+                        'phone': '+٩٦٤ ٧٧٠١٢٣٤٥٦٧',
+                      }),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      void checkArrow() {
+        final box = t.widget<RotatedBox>(
+          find
+              .ancestor(
+                of: find.byIcon(Icons.send_rounded),
+                matching: find.byType(RotatedBox),
+              )
+              .first,
+        );
+        expect(box.quarterTurns, 3);
+      }
+
+      checkArrow();
+      if (manager) {
+        await t.tap(find.text('اتصال هاتفي'));
+        await t.pumpAndSettle();
+        expect(methods, contains('phoneDial'));
+        await t.tap(find.text('اتصال بالتطبيق'));
+        await t.pumpAndSettle();
+        await t.tap(find.text('اتصال'));
+        await t.pumpAndSettle();
+        expect(
+          api.calls.any(
+            (q) => q['action'] == 'directCall' && q['args']['direct'] == 'abc',
+          ),
+          true,
+        );
+        Navigator.of(t.element(find.text("انتهت المكالمة").first)).pop();
+        await t.pumpAndSettle();
+        await t.tap(find.text('رسالة خاصة'));
+      } else {
+        await t.tap(find.byTooltip('رسائل الإدارة'));
+        await t.pumpAndSettle();
+        await t.tap(find.text('مشرف الموقع'));
+      }
+      await t.pumpAndSettle();
+      expect(find.text('نص تجريبي'), findsOneWidget);
+      checkArrow();
+      await t.enterText(find.byType(TextField), 'اختبار خاص');
+      await t.tap(find.byTooltip('إرسال الرسالة'));
+      await t.pumpAndSettle();
+      final sent = api.calls.singleWhere((q) => q['action'] == 'directSend');
+      expect(sent['args']['direct'], 'abc');
+      expect(
+        api.calls.any(
+          (q) => q['action'] == 'chatSend' || q['action'] == 'chatCall',
+        ),
+        false,
+      );
+      await t.pumpWidget(const SizedBox());
+    });
   }
 }

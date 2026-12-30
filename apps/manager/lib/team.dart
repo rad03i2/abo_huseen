@@ -413,6 +413,8 @@ void profile(BuildContext c, Session s, String id, [int tab = 0]) {
       final day = s.savedDay(id, s.today) ?? w['day'];
       return [
         _workerOverview(x, s, w),
+        small,
+        WorkerContact(s, w),
         if (s.pendingWork.any(
           (q) =>
               q['project'] == s.project['id'] &&

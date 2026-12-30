@@ -1,7 +1,7 @@
 name: Sijil Supabase Android
 on:
   push:
-    branches: [sijil-cloud-android, fix/reliable-android-updates, feature/site-accounts, feature/worker-qr, fix/whatsapp-worker-caption, feature/offline-work, feature/receipts-payments, feature/chat-access, fix/worker-sharing-hours, fix/group-chat-calls, feature/live-meetings, feature/group-upgrade, fix/background-calls]
+    branches: [sijil-cloud-android, fix/reliable-android-updates, feature/site-accounts, feature/worker-qr, fix/whatsapp-worker-caption, feature/offline-work, feature/receipts-payments, feature/chat-access, fix/worker-sharing-hours, fix/group-chat-calls, feature/live-meetings, feature/group-upgrade, fix/background-calls, feature/private-worker-contact]
     paths-ignore: ["**/*.md"]
   workflow_dispatch:
 permissions:
@@ -158,6 +158,8 @@ jobs:
           java -jar "$RUNNER_TEMP/transfer.jar"
           kotlinc packages/design_system/android/NoticeDelivery.kt tests/android/DeliveryTest.kt -include-runtime -d "$RUNNER_TEMP/notice.jar"
           java -jar "$RUNNER_TEMP/notice.jar"
+          kotlinc packages/design_system/android/MeetingRoster.kt tests/android/RosterTest.kt -include-runtime -d "$RUNNER_TEMP/roster.jar"
+          java -jar "$RUNNER_TEMP/roster.jar"
       - name: Install audio fixture generator
         run: command -v ffmpeg || (sudo apt-get -o Acquire::Retries=3 update -qq && sudo apt-get install -y --no-install-recommends ffmpeg)
       - name: Check signed upgrades and login after cold start, resume and process restart
@@ -195,4 +197,4 @@ jobs:
           fi
           grep -Fx "version: $version" apps/worker/pubspec.yaml
           python3 tools/update_manifest.py "$tag" dist > dist/sijil-update.json
-          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk dist/sijil-update.json --target "$GITHUB_SHA" --title "Sijil $version" --notes "تحسين استقبال المكالمات في الخلفية واستمرار الصوت عند العودة للدردشة وفتح تطبيق آخر. مهلة قفل قابلة للتعديل تبدأ بـ30 ثانية. ثبّت فوق النسخة السابقة وافتح التطبيق مرة مع الإنترنت وراجع فحص الإشعارات." --latest
+          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk dist/sijil-update.json --target "$GITHUB_SHA" --title "Sijil $version" --notes "رسائل ومكالمات خاصة بين الإدارة والعامل من ملفه، واتصال عبر الهاتف. نطق اسم المنضم عند توفر صوت عربي محلي ونغمات دخول ومغادرة وإنهاء، وزر إرسال للأعلى. حدّث التطبيقين." --latest
