@@ -37,7 +37,7 @@ internal object SijilPush {
     fun setEnabled(c: Context, active: Boolean) {
         if (active) check(allowed(c))
         synchronized(SijilRuntime) {
-            val change = prefs(c).edit().putBoolean("push_enabled", active).remove("registered_v8")
+            val change = prefs(c).edit().putBoolean("push_enabled", active).remove("registered_v9")
             if (!active) {
                 change.remove("binding")
                 c.getSystemService(NotificationManager::class.java)?.cancelAll()
@@ -47,18 +47,33 @@ internal object SijilPush {
         schedule(c, true)
     }
 
-    // Only a one-off registration job, never an ongoing notification listener.
+    private val registering = java.util.concurrent.atomic.AtomicBoolean()
+    private val registrationLock = Any()
+    private fun fresh(c:Context):Boolean {
+        val p=prefs(c)
+        val age=System.currentTimeMillis()-p.getLong("registered_v9",0L)
+        return p.contains("binding") && age in 0L..(12L*3600000L)
+    }
+
+    // Register promptly on login and upgrade; the persisted one-off job
+    // covers offline launches and process death. Do not wait on Flutter I/O.
+
     fun schedule(c: Context, force: Boolean = false) {
         val scheduler = c.getSystemService(JobScheduler::class.java) ?: return
         if (scheduler.getPendingJob(8001) != null) scheduler.cancel(8001)
         val p = prefs(c)
         if (!p.contains("session")) return
-        if (force) p.edit().remove("registered_v8").apply()
+        if (force) p.edit().remove("registered_v9").apply()
         val active = enabled(c)
         if (!force && !active && !p.contains("binding")) return
-        // Reconfirm the server binding once after upgrading from build 7.
-        val age = System.currentTimeMillis() - p.getLong("registered_v8", 0L)
-        if (!force && active && p.contains("binding") && age in 0L..(24L*3600000L)) return
+        if (active && fresh(c)) return
+        if (active && SijilRuntime.visible && registering.compareAndSet(false,true)) {
+            val app=c.applicationContext
+            Thread {
+                try { runCatching { register(app) } }
+                finally { registering.set(false) }
+            }.start()
+        }
         if (!force && scheduler.getPendingJob(job) != null) return
         scheduler.schedule(JobInfo.Builder(job, ComponentName(c, PushRegistration::class.java))
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
@@ -123,25 +138,30 @@ internal object SijilPush {
         } finally { connection.disconnect() }
     }
 
-    fun register(c: Context): Boolean {
-        val saved = SijilRuntime.load(c) ?: return true
+    fun register(c: Context): Boolean = synchronized(registrationLock) {
+        var saved = SijilRuntime.load(c) ?: return true
         val active = enabled(c)
+        if (active && fresh(c)) return true
         val sdk = FirebaseMessaging.getInstance()
         sdk.isAutoInitEnabled = active
-        val response = if (active) {
-            val token = Tasks.await(sdk.token, 15, TimeUnit.SECONDS)
-            if (SijilRuntime.load(c) != saved || !enabled(c)) return false
-            call(saved, "pushRegister", JSONObject().put("token", token))
-        } else call(saved, "pushDisable", JSONObject())
-        // A new session save will schedule registration.
-        if (response.has("error")) return response.optString("error").startsWith("انتهت الجلسة")
+        val args = JSONObject()
+        if (active) args.put("token",Tasks.await(sdk.token,15,TimeUnit.SECONDS))
+        if (SijilRuntime.load(c) != saved || active != enabled(c)) return false
+        val action=if (active) "pushRegister" else "pushDisable"
+        var response=call(saved,action,args)
+        if (response.optString("error").startsWith("انتهت الجلسة")) {
+            // A visible UI owns renewal. Retry under its next snapshot.
+            saved=renewWork(c,saved) ?: return false
+            response=call(saved,action,args)
+        }
+        if (response.has("error")) return false
         synchronized(SijilRuntime) {
             if (SijilRuntime.load(c) != saved || active != enabled(c)) return false
             val change = prefs(c).edit()
             if (active) {
                 change.putString("binding", response.getString("binding"))
-                    .putLong("registered_v8", System.currentTimeMillis())
-            } else change.remove("binding").remove("registered_v8")
+                    .putLong("registered_v9", System.currentTimeMillis())
+            } else change.remove("binding").remove("registered_v9")
             return change.commit()
         }
     }
@@ -207,10 +227,12 @@ internal object SijilPush {
         }
     }
 
-    fun receive(c: Context, data: Map<String, String>, previewFirst: Boolean) {
+    fun receive(c: Context, data: Map<String, String>, previewFirst: Boolean):Boolean {
+        var retry=false
         val p = prefs(c)
-        val manager = c.getSystemService(NotificationManager::class.java) ?: return
+        val manager = c.getSystemService(NotificationManager::class.java) ?: return false
         object : NoticeDelivery(SijilRuntime) {
+            override fun transientFailure() { retry=true }
             override fun sessionFor(binding: String): String? {
                 if (!enabled(c) || binding != p.getString("binding", null)) return null
                 return SijilRuntime.load(c)
@@ -220,10 +242,19 @@ internal object SijilPush {
                 p.edit().putString("delivered", keys).apply()
             }
             private var incoming:JSONObject?=null
-            override fun show(id: Int, details: Details?) = if(previewFirst&&details==null)false else incoming?.let { CallAlerts.show(c,it) } ?: if(details!=null&&details.room.isNotEmpty())RoomSound.chat(c,id,details) else SijilRuntime.notify(
+            override fun show(id: Int, details: Details?): Boolean {
+                if (previewFirst && details==null) return false
+                incoming?.let {
+                    val posted=CallAlerts.show(c,it)
+                    if(!posted) retry=true
+                    return posted
+                }
+                if(details!=null && details.room.isNotEmpty())return RoomSound.chat(c,id,details)
+                return SijilRuntime.notify(
                 c, details?.title ?: "إشعار جديد من سِجلّ",
                 details?.body ?: "افتح التطبيق للاطلاع على التفاصيل", id
-            )
+                )
+            }
             override fun renew(saved: String) = renewSnapshot(c, saved)
             override fun saveSession(value: String) = SijilRuntime.save(c, value)
             override fun fetch(saved: String, binding: String, seq: Long): Details? {
@@ -242,6 +273,7 @@ internal object SijilPush {
             }
             override fun cancel(id: Int) = manager.cancel(id)
         }.receive(data, previewFirst)
+        return retry
     }
 }
 
@@ -250,9 +282,22 @@ class SijilMessaging : FirebaseMessagingService() {
         runCatching { SijilPush.schedule(applicationContext, true) }
     }
     override fun onMessageReceived(message: RemoteMessage) {
-        runCatching {
-            SijilPush.receive(applicationContext, message.data, previewFirst = message.notification == null)
+        val c=applicationContext
+        val data=message.data
+        val binding=data["binding"] ?: return
+        val seq=data["seq"]?.toLongOrNull()?.takeIf { it>0 } ?: return
+        val p=RoomSound.prefs(c)
+        if(binding!=p.getString("binding",null) || !SijilPush.enabled(c))return
+        p.edit().putLong("last_data_push",System.currentTimeMillis()).apply()
+        if (message.notification != null) {
+            runCatching { SijilPush.receive(c,data,false) }
+            return
         }
+        // Android 12+ can protect the network lookup using the high-priority
+        // FCM expedited-job exemption. Older versions try in the service first.
+        if (Build.VERSION.SDK_INT < 31 && !runCatching { SijilPush.receive(c,data,true) }.getOrDefault(true)) return
+        runCatching { NoticeWorker.enqueue(c,binding,seq) }
+            .onFailure { runCatching { SijilPush.receive(c,data,true) } }
     }
 }
 

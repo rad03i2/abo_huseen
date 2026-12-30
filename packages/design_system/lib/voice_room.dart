@@ -91,8 +91,33 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused)
-      end('انتهت المكالمة عند مغادرة التطبيق');
+    if (state == AppLifecycleState.paused && camera) {
+      // Android also closes video in onStop, even if Flutter is suspended.
+      setState(() => camera = false);
+      unawaited(runtime.invokeMethod<void>('camera', false).catchError((_) {}));
+    }
+  }
+
+  Route<void>? chatRoute;
+  Future<void> openChat() async {
+    if (!current || confirming || changing || chatRoute != null) return;
+    if (widget.site != s.project['id']) {
+      // An invitation from another site must not expose its chat.
+      await runtime.invokeMethod('minimizeMeeting');
+      return;
+    }
+    if (camera) await toggleVideo();
+    if (!current || camera || chatRoute != null) return;
+    final route = MaterialPageRoute<void>(
+      builder: (_) =>
+          _Communication(s, true, widget.site, widget.staff, inMeeting: true),
+    );
+    chatRoute = route;
+    try {
+      await Navigator.push(context, route);
+    } finally {
+      chatRoute = null;
+    }
   }
 
   @override
@@ -119,6 +144,12 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
   void end(String msg) {
     if (ended) return;
     release();
+    final route = chatRoute;
+    if (route != null && route.isActive) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && route.isActive) route.navigator?.removeRoute(route);
+      });
+    }
     if (mounted)
       setState(() {
         status = msg;
@@ -178,7 +209,12 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
       await runtime.invokeMethod('callStart', reply);
       if (!current) return;
       meterClock = Timer.periodic(const Duration(milliseconds: 220), (_) async {
-        if (!current || sampling || connected == 0) return;
+        if (!current ||
+            sampling ||
+            connected == 0 ||
+            chatRoute != null ||
+            WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed)
+          return;
         sampling = true;
         try {
           final data = await runtime.invokeMapMethod<String, double>('meters');
@@ -477,7 +513,7 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
     return PopScope(
       canPop: ended,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) unawaited(leave());
+        if (!didPop) unawaited(openChat());
       },
       child: Scaffold(
         backgroundColor: const Color(0xff0a262e),
@@ -578,22 +614,7 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
                           Icons.chat_outlined,
                           color: Colors.white,
                         ),
-                        onPressed: () async {
-                          if (camera) await toggleVideo();
-                          if (!current) return;
-                          await Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => _Communication(
-                                s,
-                                true,
-                                widget.site,
-                                widget.staff,
-                                inMeeting: true,
-                              ),
-                            ),
-                          );
-                        },
+                        onPressed: openChat,
                       ),
                     if (people.length > 1)
                       PopupMenuButton<String>(

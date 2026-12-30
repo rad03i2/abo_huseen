@@ -526,6 +526,7 @@ Future<void> roomPreferences(BuildContext context, String room) async {
       {};
   try {
     var data = await call();
+    var connecting = false;
     if (!context.mounted) return;
     const tones = {
       'message': 'رسالة',
@@ -565,6 +566,7 @@ Future<void> roomPreferences(BuildContext context, String room) async {
                   'channel': 'أولوية قناة الاتصال',
                   'tone': 'صوت القناة',
                   'full': 'السماح بملء الشاشة',
+                  'background': 'السماح بالعمل في الخلفية',
                 }.entries)
                   ListTile(
                     dense: true,
@@ -573,9 +575,52 @@ Future<void> roomPreferences(BuildContext context, String room) async {
                       data[pair.key] == true ? 'جاهز' : 'راجع الإعدادات',
                     ),
                   ),
-                if ((data['sync'] ?? 0) > 0)
-                  sub(
-                    "آخر مزامنة • ${stamp(DateTime.fromMillisecondsSinceEpoch(data['sync'], isUtc: true).toIso8601String())}",
+                for (final pair in {
+                  'registered': 'آخر ربط بالخادم',
+                  'received': 'آخر وصول من Firebase',
+                  'posted': 'آخر تنبيه اتصال على الهاتف',
+                  'sync': 'آخر مزامنة',
+                }.entries)
+                  if ((data[pair.key] ?? 0) > 0)
+                    sub(
+                      "${pair.value} • ${stamp(DateTime.fromMillisecondsSinceEpoch(data[pair.key], isUtc: true).toIso8601String())}",
+                    ),
+                if (data['background'] == false)
+                  TextButton(
+                    onPressed: () => runtime.invokeMethod('backgroundSettings'),
+                    child: const Text('إعدادات البطارية وعمل التطبيق بالخلفية'),
+                  ),
+                if (data['enabled'] == true)
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.sync),
+                    onPressed: connecting
+                        ? null
+                        : () async {
+                            update(() => connecting = true);
+                            try {
+                              final ok = await runtime.invokeMethod<bool>(
+                                'reconnectPush',
+                              );
+                              data = await call();
+                              if (c.mounted)
+                                message(
+                                  c,
+                                  ok == true
+                                      ? 'تأكد ربط الجهاز بالخادم'
+                                      : 'تعذّر الربط. تحقق من الإنترنت وخدمات Google',
+                                );
+                            } catch (_) {
+                              if (c.mounted)
+                                message(c, 'تعذّر الربط. حاول لاحقاً');
+                            } finally {
+                              if (c.mounted) update(() => connecting = false);
+                            }
+                          },
+                    label: Text(
+                      connecting
+                          ? 'جارٍ ربط الجهاز…'
+                          : 'إعادة ربط الجهاز بالإشعارات',
+                    ),
                   ),
                 TextButton(
                   onPressed: () async {

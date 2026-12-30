@@ -7,6 +7,22 @@ Future<T?> _local<T>(String user, String method, [String? pin]) =>
       if (pin != null) 'pin': pin,
     });
 
+const _lockTimes = {
+  0: 'فوراً',
+  30: '30 ثانية',
+  60: 'دقيقة واحدة',
+  120: 'دقيقتان',
+  300: '5 دقائق',
+};
+
+// Count sleep as well as active CPU time. Changing the clock backwards
+// cannot extend access. A cold start never enters this path.
+@visibleForTesting
+bool shouldRelock(int seconds, Duration wall, Duration running) {
+  final limit = Duration(seconds: seconds);
+  return wall.isNegative || wall >= limit || running >= limit;
+}
+
 class _Gate extends StatefulWidget {
   final GlobalKey<NavigatorState> navigation;
   const _Gate({
@@ -23,7 +39,13 @@ class _Gate extends StatefulWidget {
 
 class _GateState extends State<_Gate> with WidgetsBindingObserver {
   Session get s => widget.s;
-  void setEnabled(bool value) => setState(() => enabled = value);
+  int delaySeconds = 30;
+  DateTime? away;
+  final elapsed = Stopwatch();
+  void setEnabled(bool value) => setState(() {
+    enabled = value;
+    if (!value) delaySeconds = 30;
+  });
   String get user => s.auth['username'] ?? '';
   bool enabled = false,
       checking = true,
@@ -55,10 +77,12 @@ class _GateState extends State<_Gate> with WidgetsBindingObserver {
     }
     try {
       final on = await _local<bool>(user, 'status');
+      final delay = on == true ? await _local<int>(user, 'delay') : null;
       if (!mounted || epoch != run) return;
       setState(() {
         checking = false;
         enabled = blocked = on != false;
+        delaySeconds = delay ?? 30;
       });
       if (enabled) await biometric();
     } catch (_) {
@@ -73,20 +97,40 @@ class _GateState extends State<_Gate> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      needAnswer = true;
-      checkAnswer();
-    }
-    if (state == AppLifecycleState.paused && enabled) {
+    if (state == AppLifecycleState.paused && enabled && away == null) {
       epoch++;
       FocusManager.instance.primaryFocus?.unfocus();
       setState(() {
-        blocked = true;
+        away = DateTime.now();
+        elapsed
+          ..reset()
+          ..start();
         busy = forgot = reset = false;
         error = digits = '';
       });
-    } else if (state == AppLifecycleState.resumed && blocked && enabled) {
-      unawaited(biometric());
+    }
+    if (state == AppLifecycleState.resumed) {
+      final start = away;
+      if (start != null) {
+        elapsed.stop();
+        setState(() {
+          if (enabled &&
+              shouldRelock(
+                delaySeconds,
+                DateTime.now().difference(start),
+                elapsed.elapsed,
+              )) {
+            blocked = true;
+          }
+          away = null;
+        });
+      }
+      needAnswer = true;
+      if (blocked && enabled) {
+        unawaited(biometric());
+      } else {
+        checkAnswer();
+      }
     }
   }
 
@@ -94,6 +138,7 @@ class _GateState extends State<_Gate> with WidgetsBindingObserver {
   bool needAnswer = true;
   void checkAnswer() {
     if (!needAnswer ||
+        away != null ||
         checkingAnswer ||
         checking ||
         blocked ||
@@ -277,10 +322,15 @@ class _GateState extends State<_Gate> with WidgetsBindingObserver {
     return Stack(
       children: [
         ExcludeFocus(
-          excluding: blocked,
-          child: Offstage(offstage: blocked, child: widget.child),
+          excluding: blocked || away != null,
+          child: Offstage(
+            offstage: blocked || away != null,
+            child: widget.child,
+          ),
         ),
-        if (blocked)
+        if (away != null)
+          const Positioned.fill(child: ColoredBox(color: bg))
+        else if (blocked)
           Positioned.fill(
             child: Material(
               color: bg,
@@ -524,24 +574,70 @@ Widget lockTile(BuildContext c, Session s) {
         if (await _local<bool>(user, 'check', old) != true)
           throw 'تحقق من الرمز أو انتظر قليلًا';
         if (!c.mounted) return;
-        final change = await showDialog<bool>(
+        final change = await showDialog<String>(
           context: c,
           builder: (x) => SimpleDialog(
             title: strong('قفل التطبيق'),
             children: [
               SimpleDialogOption(
-                onPressed: () => Navigator.pop(x, true),
+                onPressed: () => Navigator.pop(x, 'delay'),
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.timer_outlined, color: teal),
+                  title: strong('مهلة القفل'),
+                  subtitle: sub(_lockTimes[gate.delaySeconds]!),
+                ),
+              ),
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(x, 'pin'),
                 child: strong('تغيير الرمز'),
               ),
               SimpleDialogOption(
-                onPressed: () => Navigator.pop(x, false),
+                onPressed: () => Navigator.pop(x, 'off'),
                 child: sub('إيقاف القفل', red),
               ),
             ],
           ),
         );
         if (change == null || !c.mounted || user != gate.user) return;
-        if (!change) {
+        if (change == 'delay') {
+          final chosen = await showDialog<int>(
+            context: c,
+            builder: (x) => SimpleDialog(
+              title: strong('القفل بعد مغادرة التطبيق'),
+              children: [
+                for (final option in _lockTimes.entries)
+                  SimpleDialogOption(
+                    onPressed: () => Navigator.pop(x, option.key),
+                    child: Row(
+                      children: [
+                        Expanded(child: Text(option.value)),
+                        if (option.key == gate.delaySeconds)
+                          const Icon(Icons.check_circle, color: teal),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          );
+          if (chosen == null ||
+              !c.mounted ||
+              !gate.mounted ||
+              gate.user != user)
+            return;
+          if (await runtime.invokeMethod<bool>('localLock', {
+                'method': 'setDelay',
+                'user': user,
+                'seconds': chosen,
+                'pin': old,
+              }) !=
+              true)
+            throw 'تعذّر حفظ المهلة';
+          if (gate.mounted) gate.delaySeconds = chosen;
+          if (c.mounted) message(c, 'تم حفظ مهلة القفل');
+          return;
+        }
+        if (change == 'off') {
           if (await _local<bool>(user, 'disable', old) != true)
             throw 'تعذّر إيقاف القفل';
           if (gate.mounted) gate.setEnabled(false);

@@ -112,6 +112,20 @@ class ChatFixture implements Transport {
 }
 
 void main() {
+  test('Lock delay includes sleep, clock rollback and instant mode', () {
+    for (final seconds in [30, 60, 120, 300]) {
+      final limit = Duration(seconds: seconds);
+      final brief = limit - const Duration(milliseconds: 1);
+      expect(shouldRelock(seconds, brief, brief), isFalse);
+      expect(shouldRelock(seconds, limit, Duration.zero), isTrue);
+      expect(shouldRelock(seconds, Duration.zero, limit), isTrue);
+    }
+    expect(shouldRelock(0, Duration.zero, Duration.zero), isTrue);
+    expect(
+      shouldRelock(30, const Duration(seconds: -1), Duration.zero),
+      isTrue,
+    );
+  });
   if (demo) return;
   Future<Session> open(
     WidgetTester t,
@@ -182,6 +196,49 @@ void main() {
     return s;
   }
 
+  for (final manager in [false, true]) {
+    testWidgets(
+      'Back opens chat, background keeps the call (manager=$manager)',
+      (t) async {
+        final calls = <MethodCall>[];
+        final api = ChatFixture()
+          ..manager = manager
+          ..active = true
+          ..demoMeeting = true;
+        await open(t, api, calls);
+        await t.tap(find.text('انضمام'));
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 500));
+        await t.pump();
+        expect(calls.where((c) => c.method == 'callStart'), hasLength(1));
+        await t.binding.handlePopRoute();
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 500));
+        expect(find.text('العودة للمكالمة'), findsOneWidget);
+        final before = calls.where((c) => c.method == 'callSync').length;
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await t.pump(const Duration(seconds: 3));
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await t.pump();
+        expect(
+          calls.where((c) => c.method == 'callSync').length,
+          greaterThan(before),
+        );
+        expect(calls.where((c) => c.method == 'callEnd'), isEmpty);
+        expect(api.calls.where((q) => q['args']?['mode'] == 'leave'), isEmpty);
+        await t.tap(find.text('العودة للمكالمة'));
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 500));
+        expect(calls.where((c) => c.method == 'callStart'), hasLength(1));
+        await t.pumpWidget(const SizedBox.shrink());
+        expect(calls.where((c) => c.method == 'callEnd'), hasLength(1));
+      },
+    );
+  }
   testWidgets('Ended invitations never request microphone', (t) async {
     final calls = <MethodCall>[];
     final api = ChatFixture()

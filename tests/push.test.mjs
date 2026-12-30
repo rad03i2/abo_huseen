@@ -197,6 +197,10 @@ test("two-way chat previews, transactional delivery, account isolation, rotation
     }
     const meeting=await communicate(sql,bob,{action:'chatCall',project,args:{mode:'join'}});
     const calls=[];
+    await dispatch(sql, async()=> "retry");
+    const [pending] = await sql`select extract(epoch from due-now())::float8 as wait from sijil.push_jobs`;
+    assert.ok(pending.wait > 0 && pending.wait <= 15, "retry while still ringing");
+    await due();
     await dispatch(sql,async ({message})=>{calls.push(message);return 'sent';});
     assert.equal(calls.length,1);
     assert.deepEqual(Object.keys(calls[0].data).sort(),['binding','seq']);

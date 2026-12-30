@@ -140,8 +140,73 @@ public final class Probe extends Activity {
             if(item.getId()==id) active=true;
         }
         if(!ringing && !active && screen.isFinishing())
-            Log.i("CallProbe","verified voice, video offer, restart, decoded levels and incoming call decline");
+            handler.postDelayed(()->background(0),350);
         else if(attempt<30) handler.postDelayed(()->checkDeclined(mgr,id,attempt+1),150);
         else Log.e("CallProbe","decline failed: ringing="+ringing+", notification="+active);
+    }
+
+    private boolean stopped;
+    @Override protected void onStop(){super.onStop();stopped=true;}
+    @Override protected void onResume(){super.onResume();stopped=false;}
+    private void background(int n) {
+        try {
+            if(!hasWindowFocus() && n<25){handler.postDelayed(()->background(n+1),200);return;}
+            Class<?> alerts=Class.forName("iq.sijil.common.CallAlerts");
+            Object singleton=alerts.getField("INSTANCE").get(null);
+            alerts.getMethod("resumed",Activity.class).invoke(singleton,this);
+            Class<?> service=Class.forName("iq.sijil.common.MeetingService");
+            service.getMethod("begin",Activity.class,Runnable.class).invoke(null,this,
+                (Runnable)()->Log.e("CallProbe","premature service stop"));
+            engine.getMethod("start",Map.class).invoke(voice,Collections.singletonMap("endpoint","c"));
+            handler.postDelayed(()->{
+                try {
+                    alerts.getMethod("paused").invoke(singleton);
+                    if(!moveTaskToBack(true))throw new IllegalStateException("did not background activity");
+                    handler.postDelayed(()->verifyBackground(0),1200);
+                } catch(Throwable t){ Log.e("CallProbe","background failure",t); }
+            },700);
+        } catch(Throwable t){Log.e("CallProbe","service failure",t);}
+    }
+    private android.app.Notification find(int id){
+        for(android.service.notification.StatusBarNotification item:getSystemService(android.app.NotificationManager.class).getActiveNotifications())
+            if(item.getId()==id) return item.getNotification();
+        return null;
+    }
+    private void verifyBackground(int n) {
+        try {
+            android.app.Notification f=find(8072);
+            if((!stopped || f==null) && n<20){handler.postDelayed(()->verifyBackground(n+1),200);return;}
+            if(!stopped || f==null || (f.flags & android.app.Notification.FLAG_FOREGROUND_SERVICE)==0)
+                throw new IllegalStateException("voice service missing after home");
+            Map<String,Object> args=new HashMap<>();
+            args.put("endpoint","c");
+            args.put("peers",Collections.emptyList());
+            args.put("incoming",Collections.emptyList());
+            engine.getMethod("exchange",Map.class).invoke(voice,args);
+            engine.getMethod("close").invoke(voice);
+            Class.forName("iq.sijil.common.MeetingService").getMethod("end",android.content.Context.class).invoke(null,this);
+            Class<?> alerts=Class.forName("iq.sijil.common.CallAlerts");
+            org.json.JSONObject data=new org.json.JSONObject()
+                .put("meeting",UUID.randomUUID().toString()).put("project","test")
+                .put("staff",false).put("kind","call").put("remaining",25)
+                .put("title","Test").put("body","Test");
+            alerts.getMethod("show",android.content.Context.class,org.json.JSONObject.class)
+                .invoke(alerts.getField("INSTANCE").get(null),this,data);
+            handler.postDelayed(()->verifyIncoming(0),600);
+        } catch(Throwable t){Log.e("CallProbe","background voice failure",t);}
+    }
+    private void verifyIncoming(int n) {
+        try {
+            android.app.Notification f=find(8071);
+            if((f==null || find(8072)!=null) && n<20){handler.postDelayed(()->verifyIncoming(n+1),200);return;}
+            if(f==null || find(8072)!=null || f.actions==null || f.actions.length<2 ||
+                f.contentIntent==null || !android.app.Notification.CATEGORY_CALL.equals(f.category))
+                throw new IllegalStateException("background call actions or service teardown");
+            if ((android.os.Build.VERSION.SDK_INT<34 || getSystemService(android.app.NotificationManager.class).canUseFullScreenIntent())
+                && f.fullScreenIntent==null) throw new IllegalStateException("full-screen intent missing");
+            f.deleteIntent.send();
+            Log.i("CallProbe","verified background voice service, teardown and incoming call actions");
+            Log.i("CallProbe","verified voice, video offer, restart, decoded levels and incoming call decline");
+        } catch(Throwable t){Log.e("CallProbe","background notification failure",t);}
     }
 }

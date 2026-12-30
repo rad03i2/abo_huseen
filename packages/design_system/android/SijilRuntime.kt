@@ -53,15 +53,25 @@ internal object SijilRuntime {
             String(cipher.doFinal(Base64.decode(pieces[1],Base64.NO_WRAP)),Charsets.UTF_8)
         }catch(_:Exception){clear(c);null}
     }
+    // Only used to invalidate a device association, never to authenticate.
+    // A fresh login for the same username has a different Supabase session.
+    private fun identity(text:String):Pair<String,String> {
+        val auth=JSONObject(text).getJSONObject("auth")
+        val sid=runCatching {
+            val payload=auth.getString("token").split('.')[1]
+            JSONObject(String(Base64.decode(payload,Base64.URL_SAFE or Base64.NO_WRAP),Charsets.UTF_8)).getString("session_id")
+        }.getOrDefault("")
+        return auth.getString("username") to sid
+    }
     @Synchronized fun save(c:Context, text:String) {
-        val old=load(c)?.let{runCatching{JSONObject(it).getJSONObject("auth").optString("username")}.getOrNull()}
-        val next=JSONObject(text)
-        val name=next.getJSONObject("auth").optString("username")
+        val old=load(c)?.let{runCatching{identity(it)}.getOrNull()}
+        val name=identity(text)
         val cipher=Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE,key())
         val stored=Base64.encodeToString(cipher.iv,Base64.NO_WRAP)+":"+Base64.encodeToString(cipher.doFinal(text.toByteArray(Charsets.UTF_8)),Base64.NO_WRAP)
         val editor=prefs(c).edit().putString("session",stored)
         if (old != name) {
+            editor.remove("registered_v9").remove("last_data_push").remove("last_call_post").remove("last_room_sync")
             editor.remove("ring_meeting").remove("ring_session").remove("answered").remove("binding").remove("registered").remove("registered_v8").remove("delivered").remove("observed")
             prefs(c).all.keys.filter { it.startsWith("inbox_seen_")||it.startsWith("room_tap_") }.forEach { editor.remove(it) }
             runCatching { c.getSystemService(NotificationManager::class.java)?.cancelAll() }

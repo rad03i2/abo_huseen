@@ -37,8 +37,18 @@ async function flushPush() {
   try {
     if (!credential) return;
     const deliver = pushSender();
-    for (let batch = 0; batch < 5; batch++) {
-      if (await dispatch(pool, deliver) < 20) break;
+    // Only transient call failures need a wake-up before the next normal
+    // queue sweep. Keep the bounded wait off the signaling response path.
+    for (let round = 0; round < 3; round++) {
+      let delay = 0;
+      for (let batch = 0; batch < 5; batch++) {
+        const size = await dispatch(pool, deliver, (s: number) => {
+          delay = Math.max(delay, s);
+        });
+        if (size < 20) break;
+      }
+      if (!delay || round === 2) break;
+      await new Promise(resolve => setTimeout(resolve, delay * 1000 + 150));
     }
   } catch {
     console.warn("Push delivery deferred");

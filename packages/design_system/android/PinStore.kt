@@ -34,6 +34,8 @@ internal class PinStore(context: Context) {
         val id = "v1:$user:"
         val pin = args["pin"] as? String ?: ""
         val enabled = prefs.contains(id+"tag")
+        val delays = setOf(0,30,60,120,300)
+        if (method == "delay") return prefs.getInt(id+"seconds",30).takeIf { it in delays } ?: 30
         if (method == "status") {
             return enabled
         }
@@ -48,7 +50,7 @@ internal class PinStore(context: Context) {
                 .putString(id+"tag",verifier).remove(id+"errors").remove(id+"until").commit())
             return true
         }
-        require(method == "check" || method == "disable")
+        require(method in setOf("check","disable","setDelay"))
         check(enabled)
         val now = System.currentTimeMillis()
         if (prefs.getLong(id+"until",0) > now) return false
@@ -61,7 +63,13 @@ internal class PinStore(context: Context) {
             return false
         }
         val edit = prefs.edit().remove(id+"errors").remove(id+"until")
+        if (method == "setDelay") {
+            val seconds = args["seconds"] as Int
+            require(seconds in delays)
+            edit.putInt(id+"seconds",seconds)
+        }
         if (method == "disable") {
+            edit.remove(id+"seconds")
             edit.remove(id+"tag").remove(id+"salt").remove(id+"device")
         }
         check(edit.commit())

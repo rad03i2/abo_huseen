@@ -4,6 +4,8 @@ package iq.sijil.common
 private class Phone : NoticeDelivery(Any()) {
     var session: String? = "first"
     var recent = ""
+    var transient=0
+    override fun transientFailure(){ transient++ }
     var active = true
     var lookup: () -> Details? = { Details("title", "body") }
     val events = mutableListOf<String>()
@@ -40,6 +42,20 @@ fun main() {
         session = null
         receive(data, true)
         check(events.isEmpty())
+    }
+    Phone().apply {
+        lookup = { error("timeout") }
+        receive(data,true)
+        check(transient==1)
+        lookup = { Details("verified","call") }
+        receive(data,true)
+        receive(data,true)
+        check(events.count{it.endsWith("verified call")}==1 && recent=="5")
+    }
+    Phone().apply {
+        lookup = { null }
+        receive(data,true)
+        check(transient==0 && recent=="")
     }
     val preview = listOf("fetch", "alert 10005 ماهر مرحباً")
     Phone().apply {

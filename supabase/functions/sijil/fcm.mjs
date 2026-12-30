@@ -86,6 +86,7 @@ export function makeSender(json, http = fetch, expectedProject = "") {
     )
       return "unregistered";
     console.warn("FCM send pending", result.status);
+    if (result.status === 429 || result.headers?.get?.("Retry-After")) return "backoff";
     return "retry";
   };
 }

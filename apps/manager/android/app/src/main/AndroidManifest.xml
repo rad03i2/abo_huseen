@@ -14,6 +14,9 @@
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <application
         android:allowBackup="false"
         android:usesCleartextTraffic="${localDemo}"
@@ -28,9 +31,11 @@
         <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/sijil_notification"/>
         <activity android:name="iq.sijil.common.CallScreen" android:theme="@android:style/Theme.Material.NoActionBar"
             android:excludeFromRecents="true" android:taskAffinity="${applicationId}.ring" android:exported="false"/>
+        <service android:name="iq.sijil.common.MeetingService" android:exported="false"
+            android:foregroundServiceType="microphone" android:stopWithTask="true"/>
         <receiver android:name="iq.sijil.common.DeclineCall" android:exported="false"/>
         <service android:name="iq.sijil.common.SijilMessaging" android:exported="false">
-            <intent-filter>
+            <intent-filter android:priority="100">
                 <action android:name="com.google.firebase.MESSAGING_EVENT"/>
             </intent-filter>
         </service>

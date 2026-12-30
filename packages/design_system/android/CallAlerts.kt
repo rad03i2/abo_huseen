@@ -23,6 +23,10 @@ internal object CallAlerts {
         foreground=java.lang.ref.WeakReference(host)
         SijilRuntime.visible=true
     }
+    fun paused() {
+        foreground.clear()
+        SijilRuntime.visible=false
+    }
     private fun session(c:Context):String?{
         val p=prefs(c)
         return p.getString("ring_session",null)?:p.getString("binding",null)
@@ -43,7 +47,11 @@ internal object CallAlerts {
         val ch=if(Build.VERSION.SDK_INT>=26)m.getNotificationChannel(activeChannel(c,m)) else null
         return mapOf("enabled" to SijilPush.enabled(c),"channel" to (ch==null||ch.importance>=4),
           "tone" to (ch==null||ch.sound!=null),"full" to (Build.VERSION.SDK_INT<34||m.canUseFullScreenIntent()),
-          "bound" to prefs(c).contains("binding"),"sync" to prefs(c).getLong("last_room_sync",0),
+          "background" to (Build.VERSION.SDK_INT<28 || c.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted!=true),
+          "registered" to prefs(c).getLong("registered_v9",0),
+          "received" to prefs(c).getLong("last_data_push",0),
+          "posted" to prefs(c).getLong("last_call_post",0),
+          "bound" to (prefs(c).contains("binding") && prefs(c).contains("registered_v9")),"sync" to prefs(c).getLong("last_room_sync",0),
           "profile" to RoomSound.profile(c))
     }
     private fun setup(manager:NotificationManager){
@@ -193,6 +201,7 @@ internal object CallAlerts {
         }
         val full=!here && (Build.VERSION.SDK_INT<34 || runCatching { manager.canUseFullScreenIntent() }.getOrDefault(false))
         val posted=runCatching { post(full) }.isSuccess || (full && runCatching { post(false) }.isSuccess)
+        if(posted) p.edit().putLong("last_call_post",System.currentTimeMillis()).apply()
         if(!posted && !here){
             if(p.getString(ringing,null)==id)p.edit().remove(ringing).apply()
             return false

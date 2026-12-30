@@ -48,6 +48,7 @@ internal abstract class NoticeDelivery(private val lock: Any) {
     protected abstract fun show(id: Int, details: Details?): Boolean
     protected abstract fun renew(saved: String): String?
     protected abstract fun saveSession(value: String)
+    protected open fun transientFailure() {}
     protected class Expired : Exception()
     protected abstract fun fetch(saved: String, binding: String, seq: Long): Details?
     protected abstract fun isActive(id: Int): Boolean
@@ -64,21 +65,23 @@ internal abstract class NoticeDelivery(private val lock: Any) {
             } catch (_: Expired) {
                 // A remembered session may outlive its short-lived access token.
                 synchronized(lock) {
-                    if (sessionFor(binding) != saved || seq in history(delivered())) return
+                    if (seq in history(delivered())) return
+                    if (sessionFor(binding) != saved) return transientFailure()
                 }
                 val next = renew(saved) ?: throw Expired()
                 synchronized(lock) {
-                    if (sessionFor(binding) != saved) return
+                    if (sessionFor(binding) != saved) return transientFailure()
                     saveSession(next)
                     saved = next
                 }
                 fetch(saved, binding, seq)
             } ?: return // Read, inaccessible or no longer addressed to this device.
         } catch (_: Exception) {
+            transientFailure()
             null // No authenticated text available. Only a generic alert is safe.
         }
         synchronized(lock) {
-            if (sessionFor(binding) != saved) return
+            if (sessionFor(binding) != saved) return transientFailure()
             val recent = history(delivered())
             if (seq !in recent && show(notificationId(seq), details)) {
                 remember((recent + seq).encodeHistory())

@@ -235,10 +235,9 @@ void requests(BuildContext c, Session s) => page(
 );
 List<Widget> more(BuildContext c, Session s) => [
   title('المزيد'),
-  if (!demo) lockTile(c, s),
-  gap,
   moreProfile(s),
   if (!demo) photoControl(c, s),
+  if (!demo) ...[gap, lockTile(c, s), gap],
   if (!demo)
     panel([
       tile(

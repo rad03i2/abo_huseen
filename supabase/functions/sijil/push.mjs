@@ -88,12 +88,15 @@ export function envelope(row) {
   return { message };
 }
 
-export async function dispatch(sql, send) {
+export async function dispatch(sql, send, wake = (_seconds) => {}) {
   // No DB locks during external I/O. Expired leases permit another run after
   // edge worker shutdown. The Android receiver also deduplicates by notice.
   const jobs = await sql`with chosen as (
     select j.notice,j.binding,d.token,i.kind,m.worker is null as manager,
       (i.read_at is null and i.created>now()-interval '24 hours'
+       and (i.kind not in ('call','callEnd') or i.created>now()-interval '40 seconds')
+       and (i.kind<>'call' or exists(select from sijil.voice_members v
+          where v.meeting=i.meeting and v.host and v.updated>now()-interval '35 seconds'))
        and i.recipient=d.recipient and not m.disabled and not (m.security_state ? 'activation')
        and exists(select from jsonb_array_elements(m.security_state->'sessions') s
           where s->>'session'=d.session_id::text
@@ -106,9 +109,10 @@ export async function dispatch(sql, send) {
     from sijil.push_jobs j join sijil.inbox i on i.seq=j.notice
     join sijil.push_devices d on d.binding=j.binding
     join sijil.memberships m on m.uid=d.recipient and m.org=i.org
-    where j.due<=now() order by j.due,j.notice limit 20 for update of j skip locked
+    where j.due<=now()
+    order by (i.kind in ('call','callEnd') and i.created>now()-interval '40 seconds') desc, j.due,j.notice limit 20 for update of j skip locked
   )
-  update sijil.push_jobs j set due=now()+interval '90 seconds',attempts=j.attempts+1
+  update sijil.push_jobs j set due=now()+case when c.kind in ('call','callEnd') then interval '25 seconds' else interval '90 seconds' end,attempts=j.attempts+1
   from chosen c where j.binding=c.binding and j.notice=c.notice
   returning j.notice,j.binding,j.attempts,c.token,c.kind,c.manager,c.allowed`;
   const work = async (row) => {
@@ -123,7 +127,19 @@ export async function dispatch(sql, send) {
     if (result === "unregistered") {
       await sql`delete from sijil.push_devices where binding=${row.binding} and token=${row.token}`;
       // A concurrent token rotation leaves the job intact for the new token.
-    } else if (result === "retry" && row.attempts < 8) {
+    } else if (["retry","backoff"].includes(result) && ["call","callEnd"].includes(row.kind)) {
+      // Never replay ringing after expiry. Recheck membership and the host on
+      // every retry. A quota or Retry-After response outlasts our ring budget.
+      if (result === "retry" && row.attempts < 3) {
+        const seconds = 10 + Math.floor(Math.random()*3);
+        await sql`update sijil.push_jobs set due=now()+${seconds}::int * interval '1 second'
+          where binding=${row.binding} and notice=${row.notice} and attempts=${row.attempts}`;
+        wake(seconds);
+      } else {
+        await sql`delete from sijil.push_jobs where binding=${row.binding} and notice=${row.notice}
+          and attempts=${row.attempts}`;
+      }
+    } else if (["retry","backoff"].includes(result) && row.attempts < 8) {
       const seconds =
         Math.min(3600, 60 * 2 ** (row.attempts - 1)) +
         Math.floor(Math.random() * 20);
@@ -134,6 +150,9 @@ export async function dispatch(sql, send) {
         and attempts=${row.attempts}`;
     }
   };
+  // UPDATE RETURNING does not preserve the order of the chosen CTE.
+  const urgent = row => Number(["call","callEnd"].includes(row.kind));
+  jobs.sort((a,b) => urgent(b) - urgent(a));
   for (let n = 0; n < jobs.length; n += 5)
     await Promise.all(jobs.slice(n, n + 5).map(work));
   return jobs.length;
