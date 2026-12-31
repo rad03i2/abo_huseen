@@ -95,10 +95,10 @@ public final class Probe extends Activity {
         if(partial){
             // The third endpoint leaves before completing signaling. This must
             // not break the already negotiated pair or close the whole group.
-            participants.add(Collections.singletonMap("endpoint","ab"));
+            participants.add(Collections.singletonMap("endpoint","00"));
             if(connectedTicks==4) {
                 Map<String,Object> incomplete=new HashMap<>();
-                incomplete.put("source","ab");
+                incomplete.put("source","00");
                 Map<String,String> offer=new HashMap<>();
                 offer.put("type","offer");offer.put("value","v=0\r\n");
                 incomplete.put("packet",offer);
