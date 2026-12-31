@@ -57,7 +57,25 @@ public final class Probe extends Activity {
     private Object other;
     private List<Map> first=new ArrayList<>(),second=new ArrayList<>();
     private int connectedTicks,round;
-    private boolean sampled;
+    private boolean sampled,isolated;
+    private android.view.View surface;
+    private void startCamera() throws Exception {
+        Class<?> alerts=Class.forName("iq.sijil.common.CallAlerts");
+        alerts.getMethod("resumed",Activity.class).invoke(alerts.getField("INSTANCE").get(null),this);
+        Class<?> renderer=Class.forName("org.webrtc.SurfaceViewRenderer");
+        surface=(android.view.View)renderer.getConstructor(android.content.Context.class).newInstance(this);
+        setContentView(surface);
+        engine.getMethod("attach",String.class,renderer).invoke(other,"aa",surface);
+        engine.getMethod("camera",boolean.class).invoke(voice,true);
+    }
+    private void stopCamera() throws Exception {
+        engine.getMethod("camera",boolean.class).invoke(voice,false);
+        if(surface!=null) {
+            engine.getMethod("detach",String.class,surface.getClass()).invoke(other,"aa",surface);
+            setContentView(new android.view.View(this));
+            surface=null;
+        }
+    }
     private void connect() {
         try {
             other=engine.getConstructor(Activity.class).newInstance(this);
@@ -71,9 +89,26 @@ public final class Probe extends Activity {
     private boolean pump(Object side,String me,String peer,List<Map> inbox,List<Map> outbox) throws Exception {
         Map<String,Object> args=new HashMap<>();
         args.put("endpoint",me);
-        args.put("peers",Collections.singletonList(Collections.singletonMap("endpoint",peer)));
+        boolean partial=round==2 && side==voice && connectedTicks>=4 && connectedTicks<19;
+        List<Map> participants=new ArrayList<>();
+        participants.add(Collections.singletonMap("endpoint",peer));
+        if(partial){
+            // The third endpoint leaves before completing signaling. This must
+            // not break the already negotiated pair or close the whole group.
+            participants.add(Collections.singletonMap("endpoint","ab"));
+            if(connectedTicks==4) {
+                Map<String,Object> incomplete=new HashMap<>();
+                incomplete.put("source","ab");
+                Map<String,String> offer=new HashMap<>();
+                offer.put("type","offer");offer.put("value","v=0\r\n");
+                incomplete.put("packet",offer);
+                inbox.add(incomplete);
+            }
+        }
+        args.put("peers",participants);
         args.put("incoming",inbox);
         Map reply=(Map)engine.getMethod("exchange",Map.class).invoke(side,args);
+        if(partial && Integer.valueOf(1).equals(reply.get("failed")))isolated=true;
         inbox.clear();
         for(Object item:(List)reply.get("packets")){
             Map packet=(Map)item;
@@ -91,6 +126,11 @@ public final class Probe extends Activity {
             if(a && b) {
                 connectedTicks++;
                 if(connectedTicks==1) Log.i("CallProbe","connected "+round);
+                if(round==1 && connectedTicks==3) startCamera();
+                if(round==1 && connectedTicks==20){
+                    stopCamera();
+                    Log.i("CallProbe","verified camera toggle and renderer disposal");
+                }
                 if(connectedTicks==5 || connectedTicks==10) {
                     engine.getMethod("controls",boolean.class,boolean.class).invoke(voice,connectedTicks==5,connectedTicks==10);
                 }
@@ -103,6 +143,8 @@ public final class Probe extends Activity {
                     engine.getMethod("close").invoke(other);
                     if(++round<3)handler.postDelayed(()->connect(),100);
                     else {
+                        if(!isolated)throw new IllegalStateException("failed participant affected the group");
+                        Log.i("CallProbe","verified peer failure isolation");
                         Log.i("CallProbe","verified repeated two-way negotiation, audio meters and teardown");
                         new Thread(()->waveform()).start();
                     }

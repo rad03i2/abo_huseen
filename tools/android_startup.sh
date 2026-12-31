@@ -20,7 +20,7 @@ fi
 emulator -list-avds | grep -Fx sijil
 adb start-server
 emulator -avd sijil -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot \
-  -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
+  -gpu swiftshader_indirect -camera-front emulated -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
 emulator_pid=$!
 export ANDROID_SERIAL=emulator-5554
 cleanup() {

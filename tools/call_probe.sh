@@ -22,6 +22,7 @@ keytool -genkeypair -alias probe -keystore test.p12 -storepass ephemeral -keypas
 "$tools/apksigner" sign --ks test.p12 --ks-pass pass:ephemeral --out probe.apk aligned.apk
 adb install probe.apk
 adb shell pm grant iq.sijil.callcheck android.permission.RECORD_AUDIO
+adb shell pm grant iq.sijil.callcheck android.permission.CAMERA
 if [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 33 ]]; then
   adb shell pm grant iq.sijil.callcheck android.permission.POST_NOTIFICATIONS
 fi
@@ -36,6 +37,8 @@ for n in {1..120}; do
     exit 1
   fi
   if grep -F 'verified voice, video offer, restart, decoded levels and incoming call decline' probe.log; then
+    grep -F "verified camera toggle" probe.log
+    grep -F "verified peer failure isolation" probe.log
     grep -F "verified repeated two-way" probe.log
     grep -F "verified background voice service" probe.log
     adb uninstall iq.sijil.callcheck
