@@ -33,6 +33,7 @@ internal class GroupAudio(private val activity: Activity) {
     private fun context() = (egl ?: EglBase.create().also { egl=it }).eglBaseContext
 
     fun attach(id:String, renderer: SurfaceViewRenderer){
+        if (self.isEmpty() || (id!=self && id !in peers)) return
         renderer.init(context(),null)
         renderer.setMirror(id==self)
         renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
@@ -42,28 +43,35 @@ internal class GroupAudio(private val activity: Activity) {
     fun detach(id:String, renderer:SurfaceViewRenderer){
         if(renderers[id]===renderer){
             renderers.remove(id)
-            videos[id]?.removeSink(renderer)
+            runCatching { videos[id]?.removeSink(renderer) }
         }
-        renderer.release()
-        if(renderers.isEmpty()&&self.isEmpty()){egl?.release();egl=null}
+        runCatching { renderer.release() }
+        releaseContext()
+    }
+    private fun releaseContext(){
+        if(renderers.isNotEmpty() || self.isNotEmpty())return
+        val old = egl
+        egl=null
+        runCatching { old?.release() }
     }
     private fun video(id:String, track:VideoTrack?){
         val old=videos.remove(id)
-        renderers[id]?.let { old?.removeSink(it) }
+        renderers[id]?.let { renderer -> runCatching { old?.removeSink(renderer) } }
         if(track!=null){
             videos[id]=track
-            renderers[id]?.let { track.addSink(it) }
+            renderers[id]?.let { runCatching { track.addSink(it) } }
         }
     }
     fun camera(on:Boolean) {
         if(!on) {
-            localVideo?.setEnabled(false)
+            runCatching { localVideo?.setEnabled(false) }
             val capture=camera
             camera=null
             runCatching { capture?.stopCapture() }
             runCatching { capture?.dispose() }
-            frames?.dispose()
+            val previous=frames
             frames=null
+            runCatching { previous?.dispose() }
             return
         }
         check(self.isNotEmpty() && SijilRuntime.visible)
@@ -93,7 +101,6 @@ internal class GroupAudio(private val activity: Activity) {
     private var oldMode = 0
     private var oldSpeaker = false
     private var servers = listOf<PeerConnection.IceServer>()
-    private var failed = false
 
     @Suppress("DEPRECATION")
     fun start(args: Map<*,*>) {
@@ -110,7 +117,6 @@ internal class GroupAudio(private val activity: Activity) {
         oldMode = audio.mode
         oldSpeaker = audio.isSpeakerphoneOn
         self = args["endpoint"] as String
-        failed = false
         try {
             audio.mode = AudioManager.MODE_IN_COMMUNICATION
             route(true)
@@ -125,6 +131,12 @@ internal class GroupAudio(private val activity: Activity) {
     }
     @Suppress("DEPRECATION")
     private fun route(speaker:Boolean){
+        // A disconnected Bluetooth device or a vendor rejecting routing
+        // should leave the default output selected, not terminate the call.
+        try { selectRoute(speaker) } catch (_:RuntimeException) { }
+    }
+    @Suppress("DEPRECATION")
+    private fun selectRoute(speaker:Boolean){
         if(android.os.Build.VERSION.SDK_INT>=31){
             val current=audio.communicationDevice?.type
             if(current!=null&&current!=1&&current!=2)return
@@ -139,28 +151,31 @@ internal class GroupAudio(private val activity: Activity) {
         route(speaker)
     }
     fun exchange(args: Map<*,*>): Map<String,Any> {
-        check(self.isNotEmpty() && self == args["endpoint"] && !failed)
+        check(self.isNotEmpty() && self == args["endpoint"])
         val ids = (args["peers"] as List<*>).map { (it as Map<*,*>)["endpoint"] as String }.toSet()
         require(ids.size <= 7)
         for (id in peers.keys.toList()) if (id !in ids) peers.remove(id)?.dispose()
         for (id in ids) if (id !in peers) {
             val remote = Remote(id)
             peers[id] = remote
-            remote.start()
+            remote.guard { remote.start() }
         }
         for (peer in args["peers"] as List<*>) {
             val row=peer as Map<*,*>
-            peers[row["endpoint"]]?.let { it.allowSound(row["silenced"]!=true) }
+            peers[row["endpoint"]]?.let { remote -> remote.guard { remote.allowSound(row["silenced"]!=true) } }
         }
         if((args["self"] as? Map<*,*>)?.get("silenced")==true)track?.setEnabled(false)
         for (input in args["incoming"] as List<*>) {
             val msg = input as Map<*,*>
             val data = msg["packet"] as Map<*,*>
-            peers[msg["source"]]?.receive(data["type"] as String,data["value"] as String)
+            peers[msg["source"]]?.let { remote ->
+                remote.guard { remote.receive(data["type"] as String,data["value"] as String) }
+            }
         }
         val packets = outgoing.take(60)
         outgoing.subList(0, packets.size).clear()
-        return mapOf("packets" to packets, "connected" to peers.values.count { it.connected })
+        return mapOf("packets" to packets, "connected" to peers.values.count { it.connected },
+            "failed" to peers.values.count { it.disposed })
     }
     @Suppress("DEPRECATION")
     fun close() {
@@ -173,11 +188,11 @@ internal class GroupAudio(private val activity: Activity) {
         peers.clear()
         old.forEach { runCatching { it.dispose() } }
         outgoing.clear()
-        localVideo?.dispose()
+        runCatching { localVideo?.dispose() }
         localVideo=null
-        videoSource?.dispose()
+        runCatching { videoSource?.dispose() }
         videoSource=null
-        if(renderers.isEmpty()){egl?.release();egl=null}
+        releaseContext()
         runCatching { track?.dispose() }
         track = null
         runCatching { source?.dispose() }
@@ -190,11 +205,21 @@ internal class GroupAudio(private val activity: Activity) {
         lateinit var pc: PeerConnection
         var connected = false
         var ready = false
+        var settingRemote = false
+        var disposed = false
+            private set
+        private var measuring = false
+        private var lastSample = 0L
         val pending = mutableListOf<IceCandidate>()
+        // Native callbacks can arrive after a renderer or the entire meeting
+        // went away. Only the current remote may touch its native handles.
+        fun guard(task:()->Unit) {
+            if (disposed || peers[id] !== this) return
+            try { task() } catch (_:Exception) { dispose() }
+            catch (_:AssertionError) { dispose() }
+        }
         fun dispatch(task:()->Unit) {
-            handler.post {
-                if(peers[id] === this) runCatching(task).onFailure { failed=true }
-            }
+            handler.post { guard(task) }
         }
         fun start() {
             val config = PeerConnection.RTCConfiguration(servers)
@@ -207,39 +232,61 @@ internal class GroupAudio(private val activity: Activity) {
         var audioIn:AudioTrack?=null
         var permitted=true
         fun allowSound(enabled:Boolean){
+            if (permitted==enabled) return
             permitted=enabled
             audioIn?.setEnabled(enabled)
         }
         override fun onAddTrack(receiver:RtpReceiver, streams:Array<out MediaStream>){
-            val t=receiver.track()
+            val t=runCatching { receiver.track() }.getOrNull() ?: return
             dispatch {
                 if(t is VideoTrack)video(id,t)
-                if(t is AudioTrack){audioIn=t;allowSound(permitted)}
+                if(t is AudioTrack){audioIn=t;t.setEnabled(permitted)}
             }
         }
         fun sample(){
-            if (!connected) {levels.remove(id);return}
-            pc.getStats { report ->
-                var mine=0.0
-                var theirs=0.0
-                for(stat in report.statsMap.values){
-                    val v=(stat.members["audioLevel"] as? Number)?.toDouble() ?: continue
-                    if(stat.type=="media-source")mine=v
-                    if(stat.type=="inbound-rtp")theirs=v
+            if (!connected || disposed) { levels.remove(id); return }
+            val now=android.os.SystemClock.elapsedRealtime()
+            if (measuring || now-lastSample<300L) return
+            measuring=true
+            lastSample=now
+            // Meters are optional. Never build an unbounded backlog when a
+            // device is slow, and never propagate an error into a JNI callback.
+            runCatching {
+                pc.getStats { report ->
+                    var mine=0.0
+                    var theirs=0.0
+                    runCatching {
+                        for(stat in report.statsMap.values){
+                            val raw=(stat.members["audioLevel"] as? Number)?.toDouble() ?: continue
+                            if(!raw.isFinite())continue
+                            val v=raw.coerceIn(0.0,1.0)
+                            if(stat.type=="media-source")mine=v
+                            if(stat.type=="inbound-rtp")theirs=v
+                        }
+                    }
+                    dispatch {
+                        measuring=false
+                        if(connected){levels[self]=mine;levels[id]=if(permitted)theirs else 0.0}
+                    }
                 }
-                dispatch {levels[self]=mine;levels[id]=if(permitted)theirs else 0.0}
-            }
+            }.onFailure { measuring=false }
         }
         fun dispose() {
+            if(disposed)return
+            disposed=true
+            connected=false
+            pending.clear()
+            outgoing.removeAll { it["to"]==id }
             video(id,null)
+            audioIn=null
             levels.remove(id)
-            if(::pc.isInitialized)pc.dispose()
+            if(::pc.isInitialized)runCatching { pc.dispose() }
         }
         fun callback(created:(SessionDescription)->Unit={},set:()->Unit={}) = object : SdpObserver {
             override fun onCreateSuccess(desc: SessionDescription) = dispatch { created(desc) }
             override fun onSetSuccess() = dispatch(set)
-            override fun onCreateFailure(reason:String) = dispatch { failed=true }
-            override fun onSetFailure(reason:String) = dispatch { failed=true }
+            override fun onCreateFailure(reason:String) = dispatch { dispose() }
+            override fun onSetFailure(reason:String) = dispatch { dispose() }
         }
         fun send(type:String,value:String) {
             if(outgoing.size<180)outgoing.add(mapOf("to" to id,"type" to type,"value" to value,"key" to UUID.randomUUID().toString()))
@@ -249,11 +296,12 @@ internal class GroupAudio(private val activity: Activity) {
         }
         fun receive(type:String,value:String) {
             if(type=="ice"){
-                val ice=value.split("|",limit=3).let { if(it.size==3)IceCandidate(it[0],it[1].toInt(),it[2]) else IceCandidate("0",0,value) }
+                val ice=value.split("|",limit=3).let { if(it.size==3)IceCandidate(it[0],it[1].toIntOrNull()?.takeIf { index -> index>=0 } ?: return,it[2]) else IceCandidate("0",0,value) }
                 if(ready)pc.addIceCandidate(ice) else if(pending.size<128)pending.add(ice)
                 return
             }
-            if(type!=(if(self<id)"answer" else "offer") || ready)return
+            if(type!=(if(self<id)"answer" else "offer") || ready || settingRemote)return
+            settingRemote=true
             val desc=SessionDescription(SessionDescription.Type.fromCanonicalForm(type),value)
             pc.setRemoteDescription(callback(set={
                 ready=true
@@ -265,7 +313,7 @@ internal class GroupAudio(private val activity: Activity) {
         override fun onIceCandidate(c:IceCandidate) = dispatch {send("ice",if(c.sdpMLineIndex==0)c.sdp else "${c.sdpMid}|${c.sdpMLineIndex}|${c.sdp}")}
         override fun onIceConnectionChange(s:PeerConnection.IceConnectionState) = dispatch {
             connected = s==PeerConnection.IceConnectionState.CONNECTED || s==PeerConnection.IceConnectionState.COMPLETED
-            if(s==PeerConnection.IceConnectionState.FAILED)failed=true
+            if(s==PeerConnection.IceConnectionState.FAILED)dispose()
         }
         override fun onIceConnectionReceivingChange(r:Boolean) {}
         override fun onIceGatheringChange(s:PeerConnection.IceGatheringState) {}

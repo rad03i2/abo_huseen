@@ -258,9 +258,13 @@ public final class Probe extends Activity {
             Object singleton=alerts.getField("INSTANCE").get(null);
             alerts.getMethod("resumed",Activity.class).invoke(singleton,this);
             Class<?> service=Class.forName("iq.sijil.common.MeetingService");
+            engine.getMethod("start",Map.class).invoke(voice,Collections.singletonMap("endpoint","c"));
+            // Cancel and rejoin before Android processes the first start intent.
+            service.getMethod("begin",Activity.class,Runnable.class).invoke(null,this,
+                (Runnable)()->Log.e("CallProbe","cancelled service callback"));
+            service.getMethod("end",android.content.Context.class).invoke(null,this);
             service.getMethod("begin",Activity.class,Runnable.class).invoke(null,this,
                 (Runnable)()->Log.e("CallProbe","premature service stop"));
-            engine.getMethod("start",Map.class).invoke(voice,Collections.singletonMap("endpoint","c"));
             handler.postDelayed(()->{
                 try {
                     alerts.getMethod("paused").invoke(singleton);

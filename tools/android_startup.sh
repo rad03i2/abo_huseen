@@ -49,7 +49,6 @@ tag="v${version/+/-build}"
 grep -Fx "version: $version" apps/worker/pubspec.yaml
 bash tools/call_probe.sh dist/sijil-manager.apk
 bash tools/call_probe.sh dist/sijil-worker.apk
-if [[ "${CHECK_RELEASE_ONLY:-}" == yes ]]; then exit 0; fi
 bash tools/build_update_check.sh dist "$RUNNER_TEMP/check.apk"
 adb install "$RUNNER_TEMP/check.apk"
 
@@ -63,10 +62,10 @@ for role in manager worker; do
       digest=36bdd2c52431a9449aa407beddc3d67129d4152eefbea6ec21e99b9c8902fa7c
     fi
   else
-    previous=v1.13.0-build23
-    digest=9850d6d47439731f6fa9f4c5cee3d026f3e472bd3977b8c2504be344f207000f
+    previous=v1.14.0-build24
+    digest=e47312afeca4799c3d8bf7d1d5c990cd0329f0a715a56a1ef8c3aaa889760a97
     if [[ "$role" == manager ]]; then
-      digest=03a8b614bea42026fedf6f81f852e85475cb7a10f571ed763e17cd6abd9a1de3
+      digest=97ccb84072798c2826ff78edf951b47514f9892f47ded665339f097b971533c1
     fi
   fi
   curl -fsSL --retry 3 --max-time 105 "https://github.com/rad03i2/abo_huseen/releases/download/$previous/sijil-$role.apk" -o "$old"

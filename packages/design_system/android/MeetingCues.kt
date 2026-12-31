@@ -14,6 +14,7 @@ internal class MeetingCues(private val context: Context) {
     private val queue=ArrayDeque<String>()
     private val main=Handler(Looper.getMainLooper())
     private var sequence=0
+    private var generation=0L
 
     fun sync(data: Map<*,*>) {
         val self=data["self"] as? Map<*,*> ?: return
@@ -25,7 +26,7 @@ internal class MeetingCues(private val context: Context) {
         val delta=events.update(self["endpoint"] as? String ?: return,roster)
         if(delta.left)RoomSound.play(context,"leave")
         if(delta.names.isNotEmpty()) {
-            if(delta.left)main.postDelayed({if(CallAlerts.busy)RoomSound.play(context,"join")},420)
+            if(delta.left)main.postDelayed({if(CallAlerts.busy)runCatching { RoomSound.play(context,"join") }},420)
             else RoomSound.play(context,"join")
             if(data["direct"]!=true && RoomSound.canSpeak(context)){
                 for (name in delta.names) if(name.isNotBlank())announce(name)
@@ -36,7 +37,9 @@ internal class MeetingCues(private val context: Context) {
         if(queue.size<16)queue.addLast("تم انضمام "+name.take(180))
         if(speech!=null){if(ready)flush();return}
         runCatching {
+            val owner=generation
             speech=TextToSpeech(context){status->main.post {
+                if (owner!=generation) return@post
                 val engine=speech ?: return@post
                 if(status!=TextToSpeech.SUCCESS)return@post
                 runCatching {
@@ -67,6 +70,7 @@ internal class MeetingCues(private val context: Context) {
         runCatching{speech?.stop()}
     }
     fun close(){
+        generation++
         silence()
         main.removeCallbacksAndMessages(null)
         runCatching{speech?.shutdown()}

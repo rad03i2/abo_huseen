@@ -20,6 +20,10 @@ class _VoiceRoom extends StatefulWidget {
 
 class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
   String? endpoint;
+  // An expired/denied invitation must never tear down somebody else's call.
+  String? nativeEndpoint;
+  int videoRequest = 0;
+  bool backgrounded = false;
   late final int epoch;
   bool camera = false, changing = false, manager = false, silenced = false;
   String? name;
@@ -98,10 +102,22 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) backgrounded = false;
+    if (state == AppLifecycleState.paused) {
+      videoRequest++;
+      backgrounded = true;
+    }
     if (state == AppLifecycleState.paused && camera) {
       // Android also closes video in onStop, even if Flutter is suspended.
       setState(() => camera = false);
-      unawaited(runtime.invokeMethod<void>('camera', false).catchError((_) {}));
+      unawaited(
+        runtime
+            .invokeMethod<void>('camera', {
+              'endpoint': nativeEndpoint,
+              'enabled': false,
+            })
+            .catchError((_) {}),
+      );
     }
   }
 
@@ -144,7 +160,13 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
     sync?.cancel();
     clock?.cancel();
     meterClock?.cancel();
-    unawaited(runtime.invokeMethod<void>('callEnd').catchError((_) {}));
+    final owned = nativeEndpoint;
+    nativeEndpoint = null;
+    videoRequest++;
+    if (owned != null)
+      unawaited(
+        runtime.invokeMethod<void>('callEnd', owned).catchError((_) {}),
+      );
     if (me != null)
       s.effect(
         widget.direct != null || manager || me?['host'] == true || endedByServer
@@ -221,7 +243,15 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
         end('تغيّرت المكالمة');
         return;
       }
-      await runtime.invokeMethod('callStart', reply);
+      if (endpoint == null || endpoint!.isEmpty) throw 'تعذّر بدء الصوت';
+      // Claim before awaiting. A pop during startup still sends a scoped stop.
+      nativeEndpoint = endpoint;
+      await runtime.invokeMethod('callStart', {
+        'endpoint': endpoint,
+        'meeting': reply['meeting'],
+        'relay': reply['relay'],
+        'self': {'silenced': reply['self']?['silenced'] == true},
+      });
       if (!current) return;
       meterClock = Timer.periodic(const Duration(milliseconds: 220), (_) async {
         if (!current ||
@@ -232,7 +262,10 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
           return;
         sampling = true;
         try {
-          final data = await runtime.invokeMapMethod<String, double>('meters');
+          final data = await runtime.invokeMapMethod<String, double>(
+            'meters',
+            nativeEndpoint,
+          );
           if (current && data != null) levels.value = data;
         } catch (_) {
         } finally {
@@ -255,7 +288,7 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
   }
 
   Future<void> apply(RowData reply) async {
-    if (reply['ended'] == true) {
+    if (reply['ended'] == true || reply['endpoint'] != nativeEndpoint) {
       end('انتهت المكالمة');
       return;
     }
@@ -269,11 +302,26 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
     for (final m in group) {
       if (m['photo'] is String) photos[m['endpoint']] = m['photo'];
     }
+    // Portraits belong to Flutter. The audio engine only needs the roster,
+    // moderation flags and signaling data, even during a simultaneous join.
+    RowData audioMember(RowData row) => {
+      'endpoint': row['endpoint'],
+      'name': row['name'],
+      'silenced': row['silenced'] == true,
+    };
     final r = await runtime.invokeMapMethod<String, dynamic>('callSync', {
-      ...reply,
+      'endpoint': nativeEndpoint,
+      'self': me == null ? null : audioMember(me!),
+      'peers': rows(reply['peers']).map(audioMember).toList(),
+      'incoming': reply['incoming'] ?? [],
       'direct': widget.direct != null,
     });
     if (!current) return;
+    final failed = (r?['failed'] as int?) ?? 0;
+    if (failed > 0 && widget.direct != null) {
+      end('انقطع الاتصال بالطرف الآخر. جرّب الاتصال مجددًا');
+      return;
+    }
     for (final msg in rows(reply['incoming'])) {
       through = msg['seq'];
     }
@@ -284,6 +332,8 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
       peers = rows(reply['peers']);
       status = peers.isEmpty
           ? (widget.direct == null ? 'بانتظار انضمام الآخرين' : 'بانتظار الرد…')
+          : failed > 0
+          ? 'متصل مع $connected من ${peers.length} • تعذّر ربط $failed'
           : connected == 0
           ? 'جارٍ ربط الصوت…'
           : 'متصل صوتيًا مع $connected من ${peers.length}';
@@ -292,7 +342,7 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
       Duration(
         milliseconds: packets.isNotEmpty
             ? 280
-            : connected < peers.length
+            : connected + failed < peers.length
             ? 900
             : 1150,
       ),
@@ -318,6 +368,13 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
       if (change != null && identical(change, pendingMute)) pendingMute = null;
       if (current) await apply(r);
     } catch (e) {
+      if (current && e == 'لا صلاحية لكتم المشارك' && pendingMute != null) {
+        // The participant can leave between opening the dialog and the next
+        // heartbeat. Drop only that command. Keep the signaling packets.
+        pendingMute = null;
+        sync = Timer(const Duration(milliseconds: 150), tick);
+        return;
+      }
       if (current && e == disconnected && retries < 3) {
         setState(() => status = 'جارٍ استعادة الاتصال…');
         sync = Timer(
@@ -333,7 +390,7 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
   }
 
   Future<void> control(bool mic) async {
-    if (mic && silenced) return;
+    if (!current || (mic && silenced)) return;
     setState(() {
       if (mic) {
         mute = !mute;
@@ -343,6 +400,7 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
     });
     try {
       await runtime.invokeMethod('callControl', {
+        'endpoint': nativeEndpoint,
         'mute': mute,
         'speaker': speaker,
       });
@@ -352,14 +410,19 @@ class _VoiceRoomState extends State<_VoiceRoom> with WidgetsBindingObserver {
   }
 
   Future<void> toggleVideo() async {
-    if (!current || changing) return;
+    if (!current || changing || backgrounded) return;
     setState(() => changing = true);
     final enable = !camera;
+    final request = ++videoRequest;
     try {
       if (enable) await runtime.invokeMethod('videoPermission');
-      if (!current) return;
-      await runtime.invokeMethod('camera', enable);
-      if (current) setState(() => camera = enable);
+      if (!current || request != videoRequest || backgrounded) return;
+      await runtime.invokeMethod('camera', {
+        'endpoint': nativeEndpoint,
+        'enabled': enable,
+      });
+      if (current && request == videoRequest && !backgrounded)
+        setState(() => camera = enable);
     } catch (_) {
       if (current)
         message(

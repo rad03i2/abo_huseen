@@ -14,6 +14,7 @@ void main() {
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         messenger.setMockMethodCallHandler(runtime, (call) async {
           calls.add(call.method);
+          if (call.method == 'callHealth') return 'آخر توقف تجريبي';
           if (call.method == 'testNotification') {
             return manager ? 'sent' : 'silent';
           }
@@ -50,6 +51,16 @@ void main() {
         await t.tap(find.text('إعدادات صوت الإشعارات'));
         await t.pumpAndSettle();
         expect(calls, contains('notificationSettings'));
+        final check = find.text('تشخيص توقف التطبيق');
+        await t.ensureVisible(check);
+        await t.pumpAndSettle();
+        await t.tap(check);
+        await t.pumpAndSettle();
+        expect(calls.where((m) => m == 'callHealth'), hasLength(1));
+        expect(find.text('آخر توقف تجريبي'), findsOneWidget);
+        await t.tap(find.text('إغلاق'));
+        await t.pumpAndSettle();
+        expect(find.text('آخر توقف تجريبي'), findsNothing);
       },
     );
   }

@@ -111,8 +111,9 @@ internal class ConversationTools(private val activity: Activity) {
     }
     fun position():Int = runCatching { player?.currentPosition ?: -1 }.getOrDefault(-1)
     fun stopPlayback() {
-        player?.release()
+        val old=player
         player = null
+        runCatching { old?.release() }
         clip.delete()
     }
     fun close() {

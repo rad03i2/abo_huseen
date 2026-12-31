@@ -27,7 +27,7 @@ if [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 33 ]]; then
   adb shell pm grant iq.sijil.callcheck android.permission.POST_NOTIFICATIONS
 fi
 adb logcat -c
-adb shell am start -n iq.sijil.callcheck/.Probe
+adb shell am start -W -n iq.sijil.callcheck/.Probe
 for n in {1..120}; do
   sleep 1
   adb logcat -d -s CallProbe:I > probe.log

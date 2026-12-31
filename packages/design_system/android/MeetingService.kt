@@ -1,6 +1,7 @@
 package iq.sijil.common
 
 import android.app.*
+import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -14,9 +15,11 @@ class MeetingService : Service() {
         private const val channel = "sijil_active_call_v1"
         private var lastSync = 0L
         private var lost: Runnable? = null
+        private var generation=0L
+        private var running=0L
         @JvmStatic fun begin(host: Activity, onLost: Runnable) {
             check(SijilRuntime.visible && lost == null)
-            val start = Intent(host, MeetingService::class.java)
+            val start = Intent(host, MeetingService::class.java).putExtra("owner",++generation)
             if (Build.VERSION.SDK_INT >= 26) host.startForegroundService(start)
             else host.startService(start)
             lost = onLost
@@ -28,26 +31,35 @@ class MeetingService : Service() {
         }
         @JvmStatic fun end(c: Context) {
             lost = null
-            c.stopService(Intent(c, MeetingService::class.java))
+            // If the service has not yet promoted itself, let its pending
+            // onStartCommand do so before stopping. Immediate cancellation
+            // must not trigger a foreground-service launch timeout.
+            if (running==generation && running!=0L) c.stopService(Intent(c, MeetingService::class.java))
         }
     }
 
+    private var owner=0L
     private val handler = Handler(Looper.getMainLooper())
     private var wake: PowerManager.WakeLock? = null
     private val checkCall = object : Runnable {
         override fun run() {
+            if (owner!=generation) return
             if (lost == null || SystemClock.elapsedRealtime()-lastSync >= 40000L) {
                 stopSelf()
                 return
             }
             // Renew a bounded CPU lock only for a live signaling session.
-            wake?.acquire(60000L)
+            runCatching { wake?.acquire(60000L) }
             handler.postDelayed(this, 15000L)
         }
     }
 
     @Suppress("DEPRECATION")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val requested=intent?.getLongExtra("owner",0L) ?: 0L
+        if (requested!=generation) return START_NOT_STICKY
+        owner=requested
+        running=requested
         try {
             val nm = getSystemService(NotificationManager::class.java)!!
             val builder = if (Build.VERSION.SDK_INT >= 26) {
@@ -85,10 +97,13 @@ class MeetingService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacks(checkCall)
-        wake?.let { if (it.isHeld) it.release() }
-        val close = lost
-        lost = null
-        close?.run()
+        runCatching { wake?.let { if (it.isHeld) it.release() } }
+        if (owner==running) running=0L
+        if (owner==generation) {
+            val close = lost
+            lost = null
+            close?.run()
+        }
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }

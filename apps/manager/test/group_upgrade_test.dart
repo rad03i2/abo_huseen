@@ -10,9 +10,10 @@ const dot =
 
 class ChatFixture implements Transport {
   final calls = <RowData>[];
-  Completer<void>? sendGate;
+  Completer<void>? sendGate, videoGate;
+  bool denyMic = false, peerFailed = false;
   bool manager = false, active = false, grant = false;
-  bool demoMeeting = false, expired = false;
+  bool demoMeeting = false, expired = false, rejectMute = false;
   int last = 7;
   int total = 2;
   RowData person(int i) => {
@@ -29,6 +30,8 @@ class ChatFixture implements Transport {
     if (q['action'] == 'chatSend') await sendGate?.future;
     if (q["action"] == "chatCall" && q["args"]["mode"] == "inspect")
       return expired ? {"ended": true} : {"live": true, "ring": true};
+    if (q['action'] == 'chatCall' && q['args']['silence'] != null && rejectMute)
+      throw 'لا صلاحية لكتم المشارك';
     if (q['action'] == 'chatCall')
       return {
         'meeting': 'live',
@@ -42,7 +45,7 @@ class ChatFixture implements Transport {
           'manager': true,
         },
         'peers': [
-          {'endpoint': 'second', 'name': 'محمد', 'muted': false},
+          {'endpoint': 'second', 'name': 'محمد', 'muted': false, 'photo': dot},
         ],
         'incoming': <RowData>[],
       };
@@ -150,8 +153,18 @@ void main() {
     messenger.setMockMethodCallHandler(runtime, (call) async {
       calls.add(call);
       switch (call.method) {
+        case 'callPermission':
+          if (api.denyMic) throw PlatformException(code: 'permission');
+          return null;
+        case 'videoPermission':
+          await api.videoGate?.future;
+          return null;
         case 'callSync':
-          return {'packets': [], 'connected': 1};
+          return {
+            'packets': [],
+            'connected': api.peerFailed ? 0 : 1,
+            'failed': api.peerFailed ? 1 : 0,
+          };
         case 'meters':
           return <String, double>{'device': .05};
         case 'voiceAmplitude':
@@ -235,10 +248,127 @@ void main() {
         await t.pump(const Duration(milliseconds: 500));
         expect(calls.where((c) => c.method == 'callStart'), hasLength(1));
         await t.pumpWidget(const SizedBox.shrink());
-        expect(calls.where((c) => c.method == 'callEnd'), hasLength(1));
+        expect(
+          calls.where((c) => c.method == 'callEnd').single.arguments,
+          'device',
+        );
       },
     );
   }
+  testWidgets(
+    'Camera permission granted after going home cannot resume video',
+    (t) async {
+      final calls = <MethodCall>[];
+      final api = ChatFixture()
+        ..demoMeeting = true
+        ..active = true
+        ..videoGate = Completer<void>();
+      await open(t, api, calls);
+      await t.tap(find.text('انضمام'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      await t.tap(find.byTooltip('تشغيل الكاميرا'));
+      await t.pump();
+      expect(calls.where((c) => c.method == 'videoPermission'), hasLength(1));
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]) {
+        t.binding.handleAppLifecycleStateChanged(state);
+      }
+      api.videoGate!.complete();
+      await t.pump(const Duration(milliseconds: 1300));
+      for (final state in [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        t.binding.handleAppLifecycleStateChanged(state);
+      }
+      await t.pump();
+      expect(
+        calls.where((c) => c.method == 'camera' || c.method == 'callEnd'),
+        isEmpty,
+      );
+      await t.tap(find.byTooltip('تشغيل الكاميرا'));
+      await t.pump();
+      expect(calls.lastWhere((c) => c.method == 'camera').arguments, {
+        'endpoint': 'device',
+        'enabled': true,
+      });
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets('Declined microphone permission starts no endpoint', (t) async {
+    final calls = <MethodCall>[];
+    final api = ChatFixture()
+      ..demoMeeting = true
+      ..active = true
+      ..denyMic = true;
+    await open(t, api, calls);
+    await t.tap(find.text('انضمام'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    expect(find.text('اسمح بالميكروفون للمشاركة'), findsOneWidget);
+    expect(
+      calls.where((c) => c.method == 'callStart' || c.method == 'callEnd'),
+      isEmpty,
+    );
+    expect(api.calls.where((q) => q['args']?['mode'] == 'join'), isEmpty);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets(
+    'Group stays open after one failed WebRTC peer and omits native portraits',
+    (t) async {
+      final calls = <MethodCall>[];
+      final api = ChatFixture()
+        ..demoMeeting = true
+        ..active = true
+        ..peerFailed = true;
+      await open(t, api, calls);
+      await t.tap(find.text('انضمام'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      await t.pump(const Duration(milliseconds: 1400));
+      expect(find.textContaining('تعذّر ربط 1'), findsOneWidget);
+      expect(calls.where((c) => c.method == 'callSync').length, greaterThan(1));
+      for (final c in calls.where(
+        (c) => c.method == 'callStart' || c.method == 'callSync',
+      )) {
+        expect(c.arguments.toString(), isNot(contains(dot)));
+      }
+      expect(calls.where((c) => c.method == 'callEnd'), isEmpty);
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets(
+    'A participant leaving while a mute request is pending does not hang up',
+    (t) async {
+      final calls = <MethodCall>[];
+      final api = ChatFixture()
+        ..active = true
+        ..demoMeeting = true
+        ..manager = true
+        ..rejectMute = true;
+      await open(t, api, calls);
+      await t.tap(find.text('انضمام'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('كتم المشارك'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('كتم الميكروفون').last);
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 2));
+      await t.pump(const Duration(seconds: 2));
+      expect(
+        api.calls.where((c) => c['args']?['silence'] != null),
+        hasLength(1),
+      );
+      expect(calls.where((m) => m.method == 'callEnd'), isEmpty);
+      expect(calls.where((m) => m.method == 'callSync').length, greaterThan(1));
+      await t.pumpWidget(const SizedBox.shrink());
+    },
+  );
   testWidgets('Ended invitations never request microphone', (t) async {
     final calls = <MethodCall>[];
     final api = ChatFixture()
@@ -250,7 +380,7 @@ void main() {
     await t.pumpAndSettle();
     expect(
       calls.where(
-        (c) => c.method == 'callPermission' || c.method == 'callStart',
+        (c) => {'callPermission', 'callStart', 'callEnd'}.contains(c.method),
       ),
       isEmpty,
     );

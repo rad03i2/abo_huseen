@@ -226,6 +226,8 @@ open class SijilActivity : FlutterActivity() {
         super.onResume()
         mutePlatformClick()
         CallAlerts.resumed(this)
+        if (inBackground && activeEndpoint!=null) CallHealth.mark(this,CallHealth.Phase.AUDIO)
+        inBackground=false
         SijilRuntime.io.execute { runCatching { SijilPush.onResume(app) } }
     }
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
@@ -243,14 +245,27 @@ open class SijilActivity : FlutterActivity() {
         mutePlatformClick()
         if(!hasFocus)effects?.stopTouch()
     }
-    private fun endMeeting() {
-        if (!CallAlerts.busy) return
-        cues.close()
+    // Only the activity that opened this endpoint can stop its service. An
+    // old Flutter route may finish after a new invitation has already arrived.
+    private var inBackground=false
+    private var activeEndpoint: String? = null
+    private fun owns(endpoint: String?) = endpoint != null && endpoint == activeEndpoint
+    private fun endMeeting(serviceLost: Boolean=false) {
+        if (activeEndpoint==null) return
+        CallHealth.mark(this,CallHealth.Phase.END)
+        activeEndpoint=null
         CallAlerts.busy=false
-        try { callAudio.close() } finally { MeetingService.end(this) }
+        runCatching { cues.close() }
+        runCatching { callAudio.close() }
+        if (!serviceLost) runCatching { MeetingService.end(this) }
+        CallHealth.mark(this,null)
     }
     override fun onStop(){
-        if (CallAlerts.busy) callAudio.camera(false)
+        inBackground=true
+        if (activeEndpoint!=null) {
+            CallHealth.mark(this,CallHealth.Phase.BACKGROUND)
+            runCatching { callAudio.camera(false) }
+        }
         gate.cancel()
         conversation.close()
         super.onStop()
@@ -407,11 +422,21 @@ open class SijilActivity : FlutterActivity() {
             object:io.flutter.plugin.platform.PlatformViewFactory(io.flutter.plugin.common.StandardMessageCodec.INSTANCE) {
                 override fun create(context:Context,viewId:Int,args:Any?):io.flutter.plugin.platform.PlatformView {
                     val endpoint=args as String
-                    val surface=org.webrtc.SurfaceViewRenderer(context)
-                    callAudio.attach(endpoint,surface)
+                    // An unavailable EGL surface must not end the audio session.
+                    val surface=runCatching {
+                        val renderer=org.webrtc.SurfaceViewRenderer(context)
+                        try {
+                            callAudio.attach(endpoint,renderer)
+                            renderer
+                        } catch(e:Throwable) {
+                            callAudio.detach(endpoint,renderer)
+                            throw e
+                        }
+                    }.getOrNull()
+                    val view=surface ?: android.view.View(context)
                     return object:io.flutter.plugin.platform.PlatformView {
-                        override fun getView():android.view.View=surface
-                        override fun dispose(){callAudio.detach(endpoint,surface)}
+                        override fun getView():android.view.View=view
+                        override fun dispose(){if(surface!=null)callAudio.detach(endpoint,surface)}
                     }
                 }
             })
@@ -459,31 +484,48 @@ open class SijilActivity : FlutterActivity() {
               }
               "takeAnswer"->result.success(synchronized(SijilRuntime){CallAlerts.take(app,call.arguments as String)})
               "minimizeMeeting"->{if(CallAlerts.busy)moveTaskToBack(true);result.success(null)}
+              "callHealth"->background(result){CallHealth.report(app)}
               "callPermission"->conversation.request(837,result)
               "callStart"->{
-                  check(SijilRuntime.visible && !CallAlerts.busy)
+                  val data=call.arguments as Map<*,*>
+                  val endpoint=(data["endpoint"] as String).also { require(it.isNotBlank()) }
+                  check(SijilRuntime.visible && !CallAlerts.busy && !isFinishing && !isDestroyed)
                   conversation.close()
-                  try { val data=call.arguments as Map<*,*>
-                      MeetingService.begin(this) {
-                          cues.close()
-                          CallAlerts.busy=false
-                          callAudio.close()
-                      }
+                  try {
+                      activeEndpoint=endpoint
+                      CallHealth.mark(this,CallHealth.Phase.START)
                       CallAlerts.busy=true
+                      // Load the native library before starting Android's
+                      // foreground deadline. No remote is connected yet.
                       callAudio.start(data)
                       CallAlerts.dismiss(app,data["meeting"] as? String?:"")
-                      result.success(null) }
-                  catch (e: Exception) { endMeeting(); throw e }
-                  catch (_: LinkageError) { endMeeting(); result.error("voice_engine","تعذر تحميل محرك الصوت",null) }
-                  catch (_: AssertionError) { endMeeting(); result.error("voice_engine","تعذر تشغيل محرك الصوت",null) }
+                      MeetingService.begin(this) {
+                          if (owns(endpoint)) endMeeting(serviceLost=true)
+                      }
+                      CallHealth.mark(this,CallHealth.Phase.AUDIO)
+                      result.success(null)
+                  } catch (e: Exception) { endMeeting(); throw e }
+                    catch (_: LinkageError) { endMeeting(); result.error("voice_engine","تعذر تحميل محرك الصوت",null) }
+                    catch (_: AssertionError) { endMeeting(); result.error("voice_engine","تعذر تشغيل محرك الصوت",null) }
               }
               "videoPermission"->conversation.request(838,result)
-              "camera"->{callAudio.camera(call.arguments==true);result.success(null)}
-              "meters"->result.success(callAudio.meters())
-              "callControl"->{callAudio.controls(call.argument<Boolean>("mute")!!,call.argument<Boolean>("speaker")!!);result.success(null)}
+              "camera"->{
+                  check(owns(call.argument<String>("endpoint")))
+                  val enabled=call.argument<Boolean>("enabled")==true
+                  callAudio.camera(enabled)
+                  if (!inBackground) CallHealth.mark(this,if(enabled)CallHealth.Phase.VIDEO else CallHealth.Phase.AUDIO)
+                  result.success(null)
+              }
+              "meters"->result.success(if(owns(call.arguments as? String)) callAudio.meters() else emptyMap<String,Double>())
+              "callControl"->{
+                  check(owns(call.argument<String>("endpoint")))
+                  callAudio.controls(call.argument<Boolean>("mute")!!,call.argument<Boolean>("speaker")!!)
+                  result.success(null)
+              }
               "callSync"->{
-                  MeetingService.heartbeat()
                   val data=call.arguments as Map<*,*>
+                  check(owns(data["endpoint"] as? String))
+                  MeetingService.heartbeat()
                   val exchange=callAudio.exchange(data)
                   if(CallAlerts.busy)runCatching{cues.sync(data)}
                   result.success(exchange)
@@ -494,7 +536,7 @@ open class SijilActivity : FlutterActivity() {
                   startActivity(Intent(Intent.ACTION_DIAL,Uri.fromParts("tel",number,null)))
                   result.success(null)
               }
-              "callEnd"->{endMeeting();result.success(null)}
+              "callEnd"->{if(owns(call.arguments as? String))endMeeting();result.success(null)}
               "voiceAmplitude"->result.success(conversation.amplitude())
               "recordVoice"->conversation.request(836,result)
               "finishVoice"->result.success(conversation.stopRecord(call.arguments==true))

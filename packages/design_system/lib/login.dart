@@ -311,6 +311,40 @@ List<Widget> account(BuildContext c, Session s) => [
               message(c, 'افتح إعدادات الهاتف ثم إشعارات التطبيق.');
           }
         }),
+        link('تشخيص توقف التطبيق', () async {
+          String? details;
+          try {
+            details = await runtime.invokeMethod<String>('callHealth');
+          } catch (_) {
+            // Some Android builds disable access to recent process exits.
+          }
+          if (!c.mounted) return;
+          await showDialog<void>(
+            context: c,
+            builder: (dialog) => AlertDialog(
+              scrollable: true,
+              title: const Text('تشخيص توقف التطبيق'),
+              content: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SelectableText(
+                    details ?? 'تعذّرت قراءة سجل أندرويد على هذا الهاتف.',
+                  ),
+                  gap,
+                  sub(
+                    'يظهر هذا الفحص على هاتفك فقط. لا يرسل بيانات أو محادثات.',
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialog),
+                  child: const Text('إغلاق'),
+                ),
+              ],
+            ),
+          );
+        }),
         link('فحص إشعارات المجموعة', () => roomPreferences(c, '')),
         link('رنين المكالمات وملء الشاشة', () async {
           try {

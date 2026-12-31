@@ -43,7 +43,7 @@ internal object RoomSound {
             p.setVolume(gain,gain)
             p.setOnPreparedListener{if(player===it && (SijilRuntime.visible||meeting)) {
                 if(event=="ended")runCatching{it.playbackParams=PlaybackParams().setSpeed(0.64f).setPitch(0.68f)}
-                it.start()
+                runCatching { it.start() }.onFailure { if (player===p) stop() }
             }}
             p.setOnCompletionListener{if(player===it)stop()}
             p.setOnErrorListener{m,_,_->if(player===m)stop();true}
