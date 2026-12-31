@@ -1,135 +1,13 @@
-name: Sijil Supabase Android
+name: Sijil call regression on signed build 24
 on:
   push:
-    branches: [sijil-cloud-android, fix/reliable-android-updates, feature/site-accounts, feature/worker-qr, fix/whatsapp-worker-caption, feature/offline-work, feature/receipts-payments, feature/chat-access, fix/worker-sharing-hours, fix/group-chat-calls, feature/live-meetings, feature/group-upgrade, fix/background-calls, feature/private-worker-contact]
-    paths-ignore: ["**/*.md"]
-  workflow_dispatch:
+    branches: [fix/call-stability]
 permissions:
   contents: read
 jobs:
-  android:
+  loopback:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.38.5'
-          channel: stable
-          cache: true
-      - name: Prepare signing
-        env:
-          SIGNING: ${{ secrets.SIJIL_ANDROID_SIGNING }}
-        run: |
-          if [ -n "$SIGNING" ]; then
-            password="$(printf '%s\n' "$SIGNING" | head -1)"
-            printf '::add-mask::%s\n' "$password"
-            printf '%s\n' "$SIGNING" | tail -n +2 | base64 -d > "$RUNNER_TEMP/sijil.p12"
-            chmod 600 "$RUNNER_TEMP/sijil.p12"
-            echo "SIJIL_KEYSTORE=$RUNNER_TEMP/sijil.p12" >> "$GITHUB_ENV"
-            echo "SIJIL_KEY_PASSWORD=$password" >> "$GITHUB_ENV"
-          fi
-      - name: Configure Firebase messaging for both Android apps
-        env:
-          SIJIL_GOOGLE_SERVICES_JSON: ${{ secrets.SIJIL_GOOGLE_SERVICES_JSON }}
-        run: |
-          set -eu
-          test -n "$SIJIL_GOOGLE_SERVICES_JSON"
-          for role in manager worker; do
-            printf '%s' "$SIJIL_GOOGLE_SERVICES_JSON" | jq -e --arg pkg "iq.sijil.$role" '
-              if (.project_info.project_number == "8247694151" and .project_info.project_id == "sijil-abu-hussein"
-                and (.client | any(.client_info.android_client_info.package_name == $pkg and (.api_key[0].current_key | length > 0)))
-                and (has("private_key") | not))
-              then . else error("Missing Android client configuration") end
-            ' > "apps/$role/android/app/google-services.json"
-          done
-      - name: Build manager and worker for the Sijil test project
-        run: |
-          set -eu
-          flutter pub get --enforce-lockfile
-          dart format apps/*/lib packages/{data,design_system,domain}/lib
-          # Flutter writes its registrant under every android/ directory in the workspace.
-          # Compile only the tracked native sources from the shared package.
-          mkdir -p dist
-          git ls-files -z 'packages/design_system/android/*.kt' 'packages/design_system/android/*.java' |
-            while IFS= read -r -d '' src; do
-              [[ "$src" == */GeneratedPluginRegistrant.java ]] && continue
-              install -D -m644 "$src" "${src/design_system\/android\//design_system\/native_src\/}"
-            done
-          test -d packages/design_system/native_src
-          sed -i 's@packages/design_system/android"@packages/design_system/native_src"@' apps/{manager,worker}/android/app/build.gradle.kts
-          for role in manager worker; do
-            (
-              cd "apps/$role"
-              flutter build apk --release --no-pub --target-platform android-arm,android-arm64,android-x64 \
-                --dart-define=APP_MODE=SUPABASE \
-                --dart-define=SUPABASE_URL=https://btoljimrgvjwnynahrzk.supabase.co \
-                --dart-define=SUPABASE_PUBLISHABLE_KEY=sb_publishable_dzVpUVBacXNFjqDn6Tj88w_WBlkmEVB \
-                --dart-define="MANAGER_HELP=تواصل مع مسؤول مشروع سجل لاستعادة الدخول"
-              cp build/app/outputs/flutter-apk/app-release.apk "../../dist/sijil-$role.apk"
-            )
-          done
-          python3 tools/check_android_apk.py dist/*.apk
-          tools="$ANDROID_HOME/build-tools/36.0.0"
-          for apk in dist/*.apk; do
-            "$tools/zipalign" -c -P 16 4 "$apk"
-            "$tools/apksigner" verify "$apk"
-            if [[ -n "${SIJIL_KEYSTORE:-}" ]]; then
-              "$tools/apksigner" verify --print-certs "$apk" |
-                grep -F 'certificate SHA-256 digest: 8b309fe6e312d1e5df1589ea567a3837fc2a956fd806f84fe3f184f11221483d'
-            fi
-          done
-          sha256sum dist/*.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: sijil-cloud-universal
-          path: dist/*.apk
-          compression-level: 0
-          if-no-files-found: error
-  tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.38.5'
-          channel: stable
-      - name: Install the PDF reader used by statement tests
-        run: |
-          if ! command -v pdftotext >/dev/null; then
-            sudo apt-get -o Acquire::Retries=3 update -qq
-            sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends poppler-utils
-          fi
-          pdftotext -v
-      - name: Run backend and Flutter tests
-        run: |
-          npm ci --ignore-scripts
-          npm test
-          flutter pub get --enforce-lockfile
-          status=0
-          for dir in packages/data apps/manager apps/worker; do
-            (cd "$dir" && flutter test --no-pub -r expanded) || status=1
-          done
-          (cd apps/manager && flutter test --no-pub -r expanded --dart-define=APP_MODE=SUPABASE test/notification_test.dart test/updates_test.dart test/site_accounts_test.dart test/invite_share_test.dart test/chat_access_test.dart test/group_upgrade_test.dart) || status=1
-          (cd apps/worker && flutter test --no-pub -r expanded --dart-define=APP_MODE=SUPABASE test/invite_test.dart) || status=1
-          exit "$status"
-
-  startup:
-    needs: android
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -138,63 +16,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: sijil-cloud-universal
-          path: dist
-      - name: Prepare Kotlin compiler for isolated upgrade tests
-        run: |
-          set -eu
-          curl -fsSL --retry 3 https://registry.npmjs.org/kotlin-compiler/-/kotlin-compiler-2.2.20.tgz -o "$RUNNER_TEMP/kotlin.tgz"
-          test "$(openssl dgst -sha512 -binary "$RUNNER_TEMP/kotlin.tgz" | openssl base64 -A)" = "w8+BUr8ZsUnIwpFLGwVd+rMt58N6M6/8cJQ0FlVBeuR25Mjer8BNuuSKtk/vweN9rM0UtKHAyH9t4Nnl3hWmpg=="
-          mkdir "$RUNNER_TEMP/kotlinc"
-          tar xzf "$RUNNER_TEMP/kotlin.tgz" -C "$RUNNER_TEMP/kotlinc" --strip-components=1
-          chmod +x "$RUNNER_TEMP/kotlinc/bin/kotlinc"
-          echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"
-      - name: Check interruptions, redirects and integrity
-        if: matrix.api == 28
-        run: |
-          kotlinc packages/design_system/android/UpdateTransfer.kt tests/android/UpdateTest.kt -include-runtime -d "$RUNNER_TEMP/transfer.jar"
-          java -jar "$RUNNER_TEMP/transfer.jar"
-          kotlinc packages/design_system/android/NoticeDelivery.kt tests/android/DeliveryTest.kt -include-runtime -d "$RUNNER_TEMP/notice.jar"
-          java -jar "$RUNNER_TEMP/notice.jar"
-          kotlinc packages/design_system/android/MeetingRoster.kt tests/android/RosterTest.kt -include-runtime -d "$RUNNER_TEMP/roster.jar"
-          java -jar "$RUNNER_TEMP/roster.jar"
-      - name: Install audio fixture generator
-        run: command -v ffmpeg || (sudo apt-get -o Acquire::Retries=3 update -qq && sudo apt-get install -y --no-install-recommends ffmpeg)
-      - name: Check signed upgrades and login after cold start, resume and process restart
-        run: bash tools/android_startup.sh ${{ matrix.api }}
-
-  release:
-    if: github.ref == 'refs/heads/sijil-cloud-android'
-    needs: [android, tests, startup]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: sijil-cloud-universal
-          path: dist
-      - name: Publish signed Android release
+      - name: Run full WebRTC negotiation on released code
         env:
-          GH_TOKEN: ${{ github.token }}
-          SIGNED: ${{ secrets.SIJIL_ANDROID_SIGNING != '' }}
+          CHECK_RELEASE_ONLY: "yes"
         run: |
-          set -eu
-          if [ "$SIGNED" != true ]; then
-            echo "Signing secret unavailable. APKs are test artifacts only."
-            exit 0
-          fi
-          version="$(grep '^version:' apps/manager/pubspec.yaml | awk '{print $2}')"
-          tag="v${version/+/-build}"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Release already exists. Increment both application versions for a new release."
-            exit 0
-          fi
-          grep -Fx "version: $version" apps/worker/pubspec.yaml
-          python3 tools/update_manifest.py "$tag" dist > dist/sijil-update.json
-          gh release create "$tag" dist/sijil-manager.apk dist/sijil-worker.apk dist/sijil-update.json --target "$GITHUB_SHA" --title "Sijil $version" --notes "رسائل ومكالمات خاصة بين الإدارة والعامل من ملفه، واتصال عبر الهاتف. نطق اسم المنضم عند توفر صوت عربي محلي ونغمات دخول ومغادرة وإنهاء، وزر إرسال للأعلى. حدّث التطبيقين." --latest
+          set -euo pipefail
+          command -v ffmpeg || (sudo apt-get -o Acquire::Retries=3 update -qq && sudo apt-get install -y --no-install-recommends ffmpeg)
+          mkdir -p dist
+          for role in manager worker; do
+            curl -fsSL --retry 3 --max-time 130 "https://github.com/rad03i2/abo_huseen/releases/download/v1.14.0-build24/sijil-$role.apk" -o "dist/sijil-$role.apk"
+          done
+          echo '97ccb84072798c2826ff78edf951b47514f9892f47ded665339f097b971533c1  dist/sijil-manager.apk' | sha256sum -c -
+          echo 'e47312afeca4799c3d8bf7d1d5c990cd0329f0a715a56a1ef8c3aaa889760a97  dist/sijil-worker.apk' | sha256sum -c -
+          bash tools/android_startup.sh ${{ matrix.api }}

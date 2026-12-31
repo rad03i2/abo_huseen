@@ -27,10 +27,16 @@ if [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 33 ]]; then
 fi
 adb logcat -c
 adb shell am start -n iq.sijil.callcheck/.Probe
-for n in {1..48}; do
+for n in {1..120}; do
   sleep 1
   adb logcat -d -s CallProbe:I > probe.log
+  if grep -Fq 'E CallProbe' probe.log || ! adb shell pidof iq.sijil.callcheck >/dev/null; then
+    cat probe.log
+    adb logcat -d -b crash | tail -100
+    exit 1
+  fi
   if grep -F 'verified voice, video offer, restart, decoded levels and incoming call decline' probe.log; then
+    grep -F "verified repeated two-way" probe.log
     grep -F "verified background voice service" probe.log
     adb uninstall iq.sijil.callcheck
     exit 0

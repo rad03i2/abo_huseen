@@ -44,13 +44,74 @@ public final class Probe extends Activity {
                 if("offer".equals(p.get("type")) && p.get("value").toString().contains("m=audio") && p.get("value").toString().contains("m=video")) {
                     engine.getMethod("close").invoke(voice);
                     if(++pass<2) handler.postDelayed(()->start(),300);
-                    else new Thread(()->waveform()).start();
+                    else handler.postDelayed(()->connect(),250);
                     return;
                 }
             }
             if(++tries<70)handler.postDelayed(()->exchange(),100);
             else throw new IllegalStateException("missing offer");
         } catch(Throwable t){Log.e("CallProbe","offer failure",t);}
+    }
+    // Exercise answer, ICE, remote tracks, stats, controls and teardown on the
+    // release DEX. No account, cloud signaling or external party is involved.
+    private Object other;
+    private List<Map> first=new ArrayList<>(),second=new ArrayList<>();
+    private int connectedTicks,round;
+    private boolean sampled;
+    private void connect() {
+        try {
+            other=engine.getConstructor(Activity.class).newInstance(this);
+            first.clear();second.clear();sampled=false;tries=0;connectedTicks=0;
+            engine.getMethod("start",Map.class).invoke(voice,Collections.singletonMap("endpoint","aa"));
+            engine.getMethod("start",Map.class).invoke(other,Collections.singletonMap("endpoint","bb"));
+            Log.i("CallProbe","negotiating loopback "+round);
+            tick();
+        } catch(Throwable t){ Log.e("CallProbe","loop start failure",t); }
+    }
+    private boolean pump(Object side,String me,String peer,List<Map> inbox,List<Map> outbox) throws Exception {
+        Map<String,Object> args=new HashMap<>();
+        args.put("endpoint",me);
+        args.put("peers",Collections.singletonList(Collections.singletonMap("endpoint",peer)));
+        args.put("incoming",inbox);
+        Map reply=(Map)engine.getMethod("exchange",Map.class).invoke(side,args);
+        inbox.clear();
+        for(Object item:(List)reply.get("packets")){
+            Map packet=(Map)item;
+            if(!peer.equals(packet.get("to")))throw new IllegalStateException("wrong endpoint");
+            Map<String,Object> signal=new HashMap<>();
+            signal.put("source",me);
+            signal.put("packet",packet);
+            outbox.add(signal);
+        }
+        return ((Number)reply.get("connected")).intValue()==1;
+    }
+    private void tick() {
+        try {
+            boolean a=pump(voice,"aa","bb",first,second), b=pump(other,"bb","aa",second,first);
+            if(a && b) {
+                connectedTicks++;
+                if(connectedTicks==1) Log.i("CallProbe","connected "+round);
+                if(connectedTicks==5 || connectedTicks==10) {
+                    engine.getMethod("controls",boolean.class,boolean.class).invoke(voice,connectedTicks==5,connectedTicks==10);
+                }
+                engine.getMethod("meters").invoke(voice);
+                Map reading=(Map)engine.getMethod("meters").invoke(other);
+                if(reading.containsKey("aa"))sampled=true;
+                if(connectedTicks>24 && sampled) {
+                    // Deliberately end with stats callbacks still in flight.
+                    engine.getMethod("close").invoke(voice);
+                    engine.getMethod("close").invoke(other);
+                    if(++round<3)handler.postDelayed(()->connect(),100);
+                    else {
+                        Log.i("CallProbe","verified repeated two-way negotiation, audio meters and teardown");
+                        new Thread(()->waveform()).start();
+                    }
+                    return;
+                }
+            }
+            if(++tries>210)throw new IllegalStateException("loopback timeout, connected ticks "+connectedTicks);
+            handler.postDelayed(()->tick(),100);
+        } catch(Throwable t) { Log.e("CallProbe","loopback failure",t); }
     }
     private void waveform(){
         try(InputStream in=getAssets().open("levels.m4a")){

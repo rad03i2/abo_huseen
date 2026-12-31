@@ -49,6 +49,7 @@ tag="v${version/+/-build}"
 grep -Fx "version: $version" apps/worker/pubspec.yaml
 bash tools/call_probe.sh dist/sijil-manager.apk
 bash tools/call_probe.sh dist/sijil-worker.apk
+if [[ "${CHECK_RELEASE_ONLY:-}" == yes ]]; then exit 0; fi
 bash tools/build_update_check.sh dist "$RUNNER_TEMP/check.apk"
 adb install "$RUNNER_TEMP/check.apk"
 
